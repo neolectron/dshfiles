@@ -22,12 +22,27 @@ type ChatImageAttachment = Extract<ChatContentBlock, { type: 'image' }>['attachm
 export interface ChatGalleryImage {
   readonly turn: number
   readonly path?: string
+  readonly resultSeq?: number
   readonly time: number
   readonly image: ChatLightboxImage
   readonly load?: () => Promise<string>
 }
 
 export type ChatLightboxImage = LightboxImage & { readonly original?: ImageDesktopLocator }
+
+export type ImageGalleryOrigin =
+  | { readonly kind: 'tool'; readonly turn: number | undefined; readonly resultSeq: number | undefined }
+  | { readonly kind: 'link'; readonly turn: number | undefined }
+
+/** Stock tool trees share one path callback; a nested gesture cannot prove which block issued it. */
+export function readImageOrigin(root: ToolCallBlock, path: string, resolve: (path: string) => string): number | undefined {
+  if (!('kind' in root) || root.name !== 'read_image' || root.isError || root.subCalls.length !== 0) return undefined
+  const recorded = recordedImagePath(root.meta) ?? root.args.text('file_path') ?? root.args.text('path')
+  return recorded !== undefined && resolve(recorded) === resolve(path) ? root.seq : undefined
+}
+
+const recordedImagePath = (meta: unknown): string | undefined =>
+  typeof meta === 'object' && meta !== null && 'path' in meta && typeof meta.path === 'string' ? meta.path : undefined
 
 export interface ImageGallerySelection {
   readonly images: readonly ChatLightboxImage[]
@@ -78,23 +93,26 @@ const appendToolImages = (input: {
   const block = input.block
   const result = 'kind' in block && block.kind === 'tool-result' ? block : undefined
   const image = result?.content.find(content => content.type === 'image')
-  const meta = result?.meta
-  const recordedPath = block.name === 'read_image' && result?.isError === false && image !== undefined && typeof meta === 'object'
-    && meta !== null && 'path' in meta && typeof meta.path === 'string' ? meta.path : undefined
+  const recordedPath = block.name === 'read_image' && result?.isError === false && image !== undefined ? recordedImagePath(result.meta) : undefined
   const path = block.name === 'read_image' ? recordedPath ?? block.args.text('file_path') ?? block.args.text('path') : undefined
   if (path !== undefined && image !== undefined && result !== undefined) {
     const loaded = loadedImage({ attachment: image.attachment, path, loadImage: input.loadImage })
-    const original: ImageDesktopLocator | undefined = recordedPath === undefined ? undefined : { kind: 'read-image', resultSeq: result.seq }
+    const meta = result.meta
+    const verified = recordedPath !== undefined && typeof meta === 'object' && meta !== null && 'originalVersion' in meta
+      && typeof meta.originalVersion === 'string'
+    const original: ImageDesktopLocator | undefined = verified ? { kind: 'read-image', resultSeq: result.seq } : undefined
     input.output.push({
       turn: input.turn,
       time: block.time,
       path,
+      resultSeq: result.seq,
       ...loaded,
       image: { ...loaded.image, ...(original === undefined ? {} : { original }) },
     })
   } else if (path !== undefined) {
     const src = input.resolveImage(path)
-    if (src !== undefined) input.output.push({ turn: input.turn, time: block.time, path, image: { src, alt: basename(path) } })
+    if (src !== undefined) input.output.push({ turn: input.turn, time: block.time, path,
+      ...(result === undefined || result.isError ? {} : { resultSeq: result.seq }), image: { src, alt: basename(path) } })
   } else if ('kind' in block && block.kind === 'tool-result') {
     appendContentImages({
       content: block.content,
@@ -157,42 +175,15 @@ export const collectChatGalleryImages = (input: {
 export const selectChatImageGallery = (input: {
   readonly images: readonly ChatGalleryImage[]
   readonly scope: ImageGalleryScope
-  readonly selectedPath?: string
-  readonly resolvePath: (path: string) => string
+  readonly origin?: ImageGalleryOrigin
   readonly fallbackImage: ChatLightboxImage
 }): ImageGallerySelection => {
-  const normalizedPath = input.selectedPath === undefined ? undefined : input.resolvePath(input.selectedPath)
-  const selected = normalizedPath === undefined
-    ? undefined
-    : input.images.findLast(image => image.path !== undefined && input.resolvePath(image.path) === normalizedPath)
-  if (selected !== undefined) {
-    const images = input.scope === 'thread'
-      ? input.images
-      : input.images.filter(image => image.turn === selected.turn)
-    return {
-      images: images.map(image => image === selected && image.image.original === undefined
-        && image.image.src !== undefined && image.image.src === input.fallbackImage.src && input.fallbackImage.original !== undefined
-        ? { ...image.image, original: input.fallbackImage.original }
-        : image.image),
-      initialIndex: images.indexOf(selected),
-      loaders: images.map(image => image.load),
-    }
-  }
-  if (input.scope === 'thread' && input.images.length > 0) {
-    const images = input.images.map(image => image.image)
-    const matching = images.findIndex(image => image.src !== undefined && image.src === input.fallbackImage.src)
-    if (matching >= 0) {
-      return {
-        images,
-        initialIndex: matching,
-        loaders: input.images.map(image => image.load),
-      }
-    }
-    return {
-      images: [...images, input.fallbackImage],
-      initialIndex: images.length,
-      loaders: [...input.images.map(image => image.load), undefined],
-    }
-  }
-  return { images: [input.fallbackImage], initialIndex: 0, loaders: [undefined] }
+  const candidates = input.scope === 'thread' ? input.images : input.images.filter(image => image.turn === input.origin?.turn)
+  const resultSeq = input.origin?.kind === 'tool' ? input.origin.resultSeq : undefined
+  const selected = resultSeq === undefined ? -1 : candidates.findIndex(item => item.resultSeq === resultSeq)
+  const images = candidates.map(item => item.image)
+  const loaders = candidates.map(item => item.load)
+  if (selected >= 0) return { images, initialIndex: selected, loaders }
+  // The clicked link or an unmatched tool opener retains its own preview and never borrows another result’s authority.
+  return { images: [...images, input.fallbackImage], initialIndex: images.length, loaders: [...loaders, undefined] }
 }

@@ -17,5 +17,5 @@
       "local": "locale"
     }
   ],
-  "delta": ["src/native/read-render.ts", "src/native/read-target.ts", "src/native/read.ts"]
+  "delta": ["src/native/read-image.ts", "src/native/read-render.ts", "src/native/read-target.ts", "src/native/read.ts"]
 }

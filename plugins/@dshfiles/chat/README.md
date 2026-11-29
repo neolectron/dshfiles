@@ -25,8 +25,9 @@
 ![See a draft annotation beside the passage it quotes, comment it there, and read it in the right column](docs/screenshots/inline-annotations.png)
 
 In an image preview, choose **Image actions** (or press Shift+F10 on that button) to open the selected original in
-its default app or show it in its containing folder. These actions are available for verified local workspace images;
-a mirror, a standalone attachment, or a Host without a desktop stays preview-only. The matching `chat_image_desktop_inspect`
+its default app or show it in its containing folder. Desktop actions require a local `read_image` result whose recorded
+file version still matches the workspace original. Markdown links, standalone attachments, older results without a version,
+mirrored Sessions, and Hosts without a desktop stay preview-only. Read the workspace file again to get a fresh original. The matching `chat_image_desktop_inspect`
 and `chat_image_desktop_action` tools use the same checks; the write needs the user's explicit request and one-time approval.
 
 Owned fork of DSH's native Chat client plugin. It keeps the native transcript, its Slots, renderers, settings and

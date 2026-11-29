@@ -1,13 +1,10 @@
 import { defineApi, method } from '@dshfiles/dshx/api'
 import * as Schema from 'effect/Schema'
 
-const locator = Schema.Union([
-  Schema.Struct({
-    kind: Schema.Literal('read-image'),
-    resultSeq: Schema.Number.check(Schema.isInt(), Schema.isBetween({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER })),
-  }),
-  Schema.Struct({ kind: Schema.Literal('file-link'), path: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(4096)) }),
-])
+const locator = Schema.Struct({
+  kind: Schema.Literal('read-image'),
+  resultSeq: Schema.Number.check(Schema.isInt(), Schema.isBetween({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER })),
+})
 
 export type ImageDesktopLocator = typeof locator.Type
 const target = Schema.Struct({ sessionId: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256)), locator })
@@ -29,7 +26,7 @@ export const imageDesktopApi = defineApi({
       input: target,
       output: availability,
       description:
-        'Check desktop actions for a local workspace image link or a successful read_image result sequence in this Session. Returns the OS default image app and the current file stamp when available.',
+        'Check desktop actions for the original of a successful read_image result sequence in this Session. Returns the OS default image app and the current file stamp when available.',
       tool: { name: 'chat_image_desktop_inspect', readOnly: true },
     }),
     act: method({

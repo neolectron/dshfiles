@@ -52,35 +52,38 @@ async function inspectCut(
   const desktop = controller.workspaceDesktop()
   if (!desktop.available) return { status: 'no-desktop' } as const
 
-  let path: string
-  if (input.locator.kind === 'file-link') {
-    path = input.locator.path
-  } else {
-    const seq = input.locator.resultSeq
-    // An inherited result belongs to the parent’s workspace, not the fork’s.
-    const events = owned.events
-    const result = events[seq]
-    if (
-      seq < owned.inheritedEventCount ||
-      result?.type !== 'tool/result' ||
-      result.data.message.isError === true ||
-      !result.data.message.content.some(block => block.type === 'image')
-    )
-      return { status: 'no-original' } as const
-    const { meta, turn, step, message } = result.data
-    if (typeof meta !== 'object' || meta === null || !('path' in meta) || typeof meta.path !== 'string') return { status: 'no-original' } as const
-    // Verify the result’s paired tool call, rather than trusting a path in an arbitrary tool's presentation metadata.
-    let isImageRead = false
-    for (let index = seq - 1; index >= owned.inheritedEventCount; index -= 1) {
-      const event = events[index]
-      if (event?.type === 'turn/start' || event?.type === 'step/start') break
-      if (event?.type !== 'tool/call' || event.data.callId !== message.toolCallId) continue
-      isImageRead = event.data.name === 'read_image' && event.data.turn === turn && event.data.step === step
-      break
-    }
-    if (!isImageRead) return { status: 'no-original' } as const
-    path = meta.path
+  const seq = input.locator.resultSeq
+  // An inherited result belongs to the parent’s workspace, not the fork’s.
+  const events = owned.events
+  const result = events[seq]
+  if (
+    seq < owned.inheritedEventCount ||
+    result?.type !== 'tool/result' ||
+    result.data.message.isError === true ||
+    !result.data.message.content.some(block => block.type === 'image')
+  )
+    return { status: 'no-original' } as const
+  const { meta, turn, step, message } = result.data
+  if (
+    typeof meta !== 'object' ||
+    meta === null ||
+    !('path' in meta) ||
+    typeof meta.path !== 'string' ||
+    !('originalVersion' in meta) ||
+    typeof meta.originalVersion !== 'string'
+  )
+    return { status: 'no-original' } as const
+  // Verify the result’s paired tool call, rather than trusting a path in an arbitrary tool's presentation metadata.
+  let isImageRead = false
+  for (let index = seq - 1; index >= owned.inheritedEventCount; index -= 1) {
+    const event = events[index]
+    if (event?.type === 'turn/start' || event?.type === 'step/start') break
+    if (event?.type !== 'tool/call' || event.data.callId !== message.toolCallId) continue
+    isImageRead = event.data.name === 'read_image' && event.data.turn === turn && event.data.step === step
+    break
   }
+  if (!isImageRead) return { status: 'no-original' } as const
+  const path = meta.path
   if (!isAbsolute(path) || /[\u0000-\u001f\u007f]/u.test(path)) return { status: 'no-original' } as const
 
   const options = { signal }
@@ -92,7 +95,12 @@ async function inspectCut(
   const mapped = fs.processPathFromHostPath(absolutePath)
   if (mapped === undefined || (await fs.resolve(mapped, options)).targetKey !== target.targetKey) return { status: 'no-original' } as const
   const info = await fs.stat(target, signal)
-  if (info?.type !== 'file' || (await fs.lstat(path, undefined, signal))?.type !== 'file' || !(await hasImageSignature(fs, target, absolutePath, signal))) {
+  if (
+    info?.type !== 'file' ||
+    info.version !== meta.originalVersion ||
+    (await fs.lstat(path, undefined, signal))?.type !== 'file' ||
+    !(await hasImageSignature(fs, target, absolutePath, signal))
+  ) {
     return { status: 'no-original' } as const
   }
   let application: Awaited<ReturnType<Context['sessionController']['workspacePathApplications']>>[number] | undefined
@@ -108,7 +116,7 @@ async function inspectCut(
   if (hasRemoteOwner()) return { status: 'remote' } as const
   if (after?.type !== 'file' || after.version !== info.version) return { status: 'no-original' } as const
   const stamp = createHash('sha256')
-    .update(JSON.stringify([header.id, header.createdAt, root.targetKey, target.targetKey, absolutePath, info.version, application?.id]))
+    .update(JSON.stringify([header.id, header.createdAt, seq, root.targetKey, target.targetKey, absolutePath, info.version, application?.id]))
     .digest('hex')
   return { status: 'available', absolutePath, application, stamp, controller } as const
 }

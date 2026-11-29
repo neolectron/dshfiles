@@ -1,5 +1,5 @@
 import { createRequire } from 'node:module'
-import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -32,6 +32,11 @@ it('routes registered tools and browser API through the same verified original a
     let inherited = false
     let matchingCall = true
     let unknownOwner = false
+    const versionAt = async (path: string) => (await host.ctx.fs.stat(await host.ctx.fs.resolve(path)))?.version
+    const firstVersion = await versionAt(path)
+    expect(firstVersion).toBeDefined()
+    let originalVersion: string | undefined = firstVersion
+    let recordedPath = path
     const callId = ToolCallId('read-original')
     const targetEvent = {
       type: 'tool/result',
@@ -54,7 +59,10 @@ it('routes registered tools and browser API through the same verified original a
         time: 2,
         data: { turn: 1, step: 1, name: matchingCall ? 'read_image' : 'other', callId, arguments: '{"file_path":"old-relative-name.png"}' },
       },
-      { ...targetEvent, data: { ...targetEvent.data, message: { ...targetEvent.data.message, content: [{ type: 'image' }] } } },
+      {
+        ...targetEvent,
+        data: { ...targetEvent.data, meta: { path: recordedPath, originalVersion }, message: { ...targetEvent.data.message, content: [{ type: 'image' }] } },
+      },
     ]
     const observeSession = vi.fn(async () => {
       if (unknownOwner) throw Object.assign(new Error('No local Session'), { code: 'SESSION_QUERY_SESSION_NOT_FOUND' })
@@ -111,26 +119,14 @@ it('routes registered tools and browser API through the same verified original a
     matchingCall = false
     expect(await inspect()).toMatchObject({ isError: false, value: { status: 'no-original' } })
     matchingCall = true
-    const named = (path: string) =>
-      host.runTool({
-        name: 'chat_image_desktop_inspect',
-        agent: agent as never,
-        arguments: {
-          sessionId,
-          locator: { kind: 'file-link', path },
-        },
-      })
-    expect(await named(path)).toMatchObject({ isError: false, value: { status: 'available' } })
+    originalVersion = undefined
+    expect(await inspect()).toMatchObject({ isError: false, value: { status: 'no-original' } })
+    originalVersion = firstVersion
     const link = join(root, 'link.png')
     await symlink(path, link)
-    expect(await named(link)).toMatchObject({ isError: false, value: { status: 'no-original' } })
-    const nested = join(root, 'nested')
-    await mkdir(nested)
-    const sameName = join(nested, 'original.png')
-    await writeFile(sameName, png)
-    const namedReply = await named(sameName)
-    expect(namedReply).toMatchObject({ isError: false, value: { status: 'available' } })
-    expect(namedReply.value).not.toMatchObject({ stamp })
+    recordedPath = link
+    expect(await inspect()).toMatchObject({ isError: false, value: { status: 'no-original' } })
+    recordedPath = path
     approval.mockResolvedValueOnce('rejected')
     expect(await run('reveal')).toMatchObject({ isError: true, error: { message: expect.stringContaining('not approved') } })
     approval.mockImplementationOnce(async () => {
@@ -144,6 +140,8 @@ it('routes registered tools and browser API through the same verified original a
       return 'allowed-once'
     })
     expect(await run('reveal')).toMatchObject({ isError: true })
+    // The same historical snapshot is already stale at the next menu open, too.
+    expect(await inspect()).toMatchObject({ isError: false, value: { status: 'no-original' } })
     expect(launch).toHaveBeenCalledTimes(launchCount)
   } finally {
     await host.dispose()

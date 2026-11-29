@@ -12,7 +12,7 @@ const imageDesktopEnglish = {
   'image.desktopChecking': 'Checking the original image…',
   'image.desktopRemote': 'This image is on another Host. Open it on that Host’s desktop.',
   'image.desktopNoDesktop': 'This Host has no desktop opener. View the image here instead.',
-  'image.desktopNoOriginal': 'No verified original in this workspace. View the image here instead.',
+  'image.desktopNoOriginal': 'No verified original. If the file is in this workspace, read it again to refresh the preview.',
   'image.desktopFailure': 'Could not complete the desktop action. Reopen Image actions to retry.',
 }
 
@@ -1279,7 +1279,7 @@ export const fr = {
   'image.desktopChecking': 'Vérification de l’image d’origine…',
   'image.desktopRemote': 'Cette image est sur un autre hôte. Ouvrez-la sur le bureau de cet hôte.',
   'image.desktopNoDesktop': 'Cet hôte ne peut pas ouvrir d’application de bureau. Vous pouvez voir l’image ici.',
-  'image.desktopNoOriginal': 'Aucun original vérifié dans cet espace de travail. Vous pouvez voir l’image ici.',
+  'image.desktopNoOriginal': 'Aucun original vérifié. Si le fichier est dans cet espace de travail, relisez-le pour actualiser l’aperçu.',
   'image.desktopFailure': 'Action impossible. Rouvrez le menu Actions de l’image pour réessayer.',
   'message.stepProcess.thinking': 'Analyser la demande',
   'message.stepProcess.read': 'Lecture de fichiers',

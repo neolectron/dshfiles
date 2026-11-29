@@ -25,11 +25,15 @@ export const seedChatImageLinkSession = async ({ homeRoot, withOriginalFiles = f
       await mkdir(join(root, 'nested'), { recursive: true, mode: 0o700 })
       const { default: LocalAttachmentStore } = await import(pathToFileURL(require.resolve('@deepseek-ai/dsh-attachment-local')).href)
       await context.plugin(LocalAttachmentStore, { dshHome: homeRoot })
+      const { default: LocalFileSystem } = await import(pathToFileURL(require.resolve('@deepseek-ai/dsh-fs-local')).href)
+      await context.plugin(LocalFileSystem, { cwd: root })
       for (const name of ['red.png', 'blue.png']) {
         const path = name === 'blue.png' ? join(root, 'nested', name) : join(root, name)
         await copyFile(join(attachmentFixtures, name), path)
         const attachment = await context.attachments.saveImage({ data: await readFile(path), mediaType: 'image/png', name })
-        images.set(name, { path, attachment })
+        const info = await context.fs.stat(await context.fs.resolve(path))
+        if (info?.type !== 'file') throw new Error('Synthetic gallery original is unavailable.')
+        images.set(name, { path, attachment, originalVersion: info.version })
       }
     }
     // Match the stock result shape: canonical path in tool/result.meta, not in
@@ -37,7 +41,7 @@ export const seedChatImageLinkSession = async ({ homeRoot, withOriginalFiles = f
     const imageResult = (callId, name) => {
       const original = images.get(name)
       return {
-        ...(original === undefined ? {} : { meta: { path: original.path } }),
+        ...(original === undefined ? {} : { meta: { path: original.path, originalVersion: original.originalVersion } }),
         message: createToolResultMessage({
           callId,
           isError: false,

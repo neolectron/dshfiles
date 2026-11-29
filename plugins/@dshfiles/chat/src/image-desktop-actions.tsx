@@ -17,7 +17,12 @@ export const ImageDesktopActions = (props: { readonly target: ImageDesktopTarget
 
 function ImageDesktopMenu({ target, t }: { readonly target: ImageDesktopTarget | undefined; readonly t: Translate }) {
   const api = useApi(imageDesktopApi)
-  const [open, setOpen] = useState(false)
+  const selection = target === undefined ? '' : `${target.sessionId}:${target.locator.resultSeq}`
+  const [openFor, setOpenFor] = useState<string | null>(null)
+  const open = openFor === selection
+  const setOpen = (next: boolean) => {
+    setOpenFor(next ? selection : null)
+  }
   const file = useQuery({
     queryKey: ['chat', 'image-desktop', target],
     queryFn: ({ signal }) => (target === undefined ? undefined : api.inspect(target, { signal })),
@@ -88,7 +93,7 @@ function ImageDesktopMenu({ target, t }: { readonly target: ImageDesktopTarget |
           )}
         </DropdownMenuContent>
       </DropdownMenu>
-      {action.isError && (
+      {action.isError && action.variables?.sessionId === target?.sessionId && action.variables?.locator.resultSeq === target?.locator.resultSeq && (
         <p
           role="alert"
           className="dshx:absolute dshx:top-full dshx:right-0 dshx:mt-2 dshx:w-52 dshx:rounded-md dshx:border dshx:bg-popover dshx:p-2 dshx:text-sm dshx:text-popover-foreground"
