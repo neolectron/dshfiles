@@ -222,6 +222,24 @@ describe('theme tools', () => {
     expect(set.description).toMatch(/reset: true/u)
   })
 
+  it('accepts Noël through theme_set and reports it through theme_get', () => {
+    const { get, set } = themeApi.methods
+    if (!Schema.isSchema(set.input) || !Schema.isSchema(get.output)) throw new Error('Expected theme input and output schemas')
+    expect(Schema.decodeUnknownSync(set.input)({ preset: 'christmas' })).toEqual({ preset: 'christmas' })
+    const start = ThemeStateModel.normaliseAppearance({ interfaceFont: 'system', codeFont: 'system' })
+    const next = ThemeStateModel.nextAppearance(start, { preset: 'christmas' })
+    const value = appearanceSettings.schema({ ...next, customThemes: [] })
+    const state = ThemeStateModel.themeState(ThemeStateModel.normaliseAppearance(value), 'dark')
+    expect(Schema.decodeUnknownSync(get.output)(state)).toMatchObject({
+      preset: 'christmas',
+      presets: expect.arrayContaining([expect.objectContaining({ id: 'christmas', label: 'Noël' })]),
+      interfaceFont: 'system',
+      codeFont: 'system',
+      contrastWarnings: [],
+    })
+    expect(ThemeStateModel.nextAppearance(next, { preset: 'warm-stone' })).toEqual(start)
+  })
+
   it('binds theme_define and theme_remove as write tools, remove behind an explicit confirm', () => {
     const { define, remove } = themeApi.methods
     expect(define.tool).toMatchObject({ name: 'theme_define', readOnly: false })

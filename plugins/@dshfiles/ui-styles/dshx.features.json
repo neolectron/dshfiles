@@ -36,21 +36,21 @@
       "id": "appearance-theme",
       "title": "Appearance theme: presets, palette and fonts",
       "summary": "Pick a colour preset, adjust hue, accent and contrast, and choose fonts in Settings.",
-      "details": "Settings › General › Appearance picks a colour preset (Warm stone default, Neutral, High contrast, Slate blue, Moss, Dracula), optional hue, tint, accent and contrast overrides, and the UI and code fonts. The client regenerates the palette with the plugin-ui generator and injects it over the static first-paint theme only when it differs from the default, so native core surfaces (--dsw-* remap) and plugins follow at once in light and dark; theme_get reads it and theme_set changes or resets it.",
+      "details": "Settings › Appearance picks a colour preset (Warm stone default, Neutral, High contrast, Slate blue, Moss, Dracula, Noël), optional hue, tint, accent and contrast overrides, and the UI and code fonts. The client regenerates the palette with the plugin-ui generator and injects it over the static first-paint theme only when it differs from the default, so native core surfaces (--dsw-* remap) and plugins follow at once in light and dark; theme_get reads it and theme_set changes or resets it.",
       "onboarding": {
-        "firstAction": "Open Settings › General › Appearance and pick a preset, or change the accent and the interface font.",
+        "firstAction": "Open Settings › Appearance and pick a preset, or change the accent and the interface font.",
         "doneWhen": "The whole app takes the new colours and fonts at once, light and dark."
       },
       "reach": ["click button \"Settings\"", "click button \"Appearance\"", "expect text \"Colour preset for every surface*\""],
       "surfaces": ["client", "host", "settings", "tool"],
       "surface": "settingsSection",
       "destination": "settings",
-      "currentSurface": "Settings › General › Appearance; agent tools theme_get / theme_set",
+      "currentSurface": "Settings › Appearance; agent tools theme_get / theme_set",
       "configuration": [
         {
           "key": "preset",
           "defaultValue": "warm-stone",
-          "constraints": "warm-stone, neutral, high-contrast, slate-blue, moss or dracula.",
+          "constraints": "warm-stone, neutral, high-contrast, slate-blue, moss, dracula or christmas.",
           "coveredBy": ["ui-styles.appearance-defaults", "ui-styles.appearance-aa"]
         },
         {

@@ -2,6 +2,10 @@
 
 ![Appearance presets in Settings](docs/screenshots/appearance-theme.png)
 
+![The Noël preset in dark appearance on desktop](docs/screenshots/appearance-theme-noel-desktop.png)
+
+![The Noël preset in light appearance on a 390px viewport](docs/screenshots/appearance-theme-noel-mobile390.png)
+
 ![The Dracula preset's night sky behind a conversation](docs/screenshots/dracula-night-sky.png)
 
 ![The Koi Mosaic gallery theme in light](docs/screenshots/gallery-koi-mosaic.png)
@@ -22,11 +26,13 @@ plugin's classes), and the owner of the theme.
   trios, radii, Shiki colours) generated from `plugin-ui/src/theme/palette.ts`; `src/fonts.css` sets Geist and Geist
   Mono through the Host's default font stacks. It retunes the Host `--dsw-*` variables, so native core surfaces and
   plugins share one palette. Regenerate with `node plugins/@dshfiles/plugin-ui/scripts/emit-theme-css.ts`.
-- **Appearance settings** (namespace `dshfiles-ui-styles`, Settings › General › Appearance): a preset (Warm stone,
-  Neutral, High contrast, Slate blue, Moss, Dracula), optional grey hue, grey tint, accent hue and contrast overrides, and the
+- **Appearance settings** (namespace `dshfiles-ui-styles`, Settings › Appearance): a preset (Warm stone,
+  Neutral, High contrast, Slate blue, Moss, Dracula, Noël), optional grey hue, grey tint, accent hue and contrast overrides, and the
   interface and code font, and an optional serif for reply prose (**Reading font**, off by default: a system serif —
   Charter, Iowan Old Style or Georgia — so nothing is downloaded; code and tables keep their fonts). Light, dark or
-  system stays the native `ui-theme` setting.
+  system stays the native `ui-theme` setting. **Noël** is a static evergreen and warm cream palette with cranberry and gold
+  accents in both light and dark. Choose it here or ask the agent to run `theme_set { preset: "christmas" }`; choose a
+  different preset to switch back. It does not change your fonts or add an animated backdrop.
 - **Runtime.** The client regenerates the palette with the same generator (`plugin-ui/theme/appearance`) and injects
   one `<style id="dshfiles-ui-styles-theme">` whose selectors out-rank the static block, only when the settings differ
   from the default; the default injects nothing. The last custom CSS is cached in localStorage and applied before the

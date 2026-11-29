@@ -5,6 +5,7 @@
  * result differs from the default. The default therefore keeps the static first-paint sheet and injects nothing, so
  * there is no flash and no second copy of the block.
  */
+import { CHRISTMAS_THEME } from './christmas.ts'
 import { DRACULA_THEME } from './dracula.ts'
 import { GALLERY_IDS, GALLERY_THEMES } from './gallery.ts'
 import { GENERIC_IDENTITY_NAMES, type IdentityNames } from './identity-palette.ts'
@@ -12,7 +13,7 @@ import { WARM_STONE, type PaletteInput } from './palette.ts'
 import { ThemeCss } from './theme-css.ts'
 import { READING_BOUNDS, ThemeDefinitionModel, type ReadingVeil, type SceneSources, type ThemeDefinition } from './theme-definition.ts'
 
-export type ThemePresetId = 'warm-stone' | 'neutral' | 'high-contrast' | 'slate-blue' | 'moss' | 'dracula'
+export type ThemePresetId = 'warm-stone' | 'neutral' | 'high-contrast' | 'slate-blue' | 'moss' | 'dracula' | 'christmas'
 export type UiFont = 'geist' | 'system'
 export type CodeFont = 'geist-mono' | 'system'
 
@@ -49,6 +50,13 @@ export const THEME_PRESETS: readonly ThemePreset[] = [
     description: 'Official Dracula in dark, with a night sky behind the conversation, and its light companion Alucard.',
     ...ThemeDefinitionModel.baseInput(DRACULA_THEME),
     definition: DRACULA_THEME,
+  },
+  {
+    id: CHRISTMAS_THEME.id,
+    label: CHRISTMAS_THEME.label,
+    description: CHRISTMAS_THEME.description,
+    ...ThemeDefinitionModel.baseInput(CHRISTMAS_THEME),
+    definition: CHRISTMAS_THEME,
   },
 ]
 

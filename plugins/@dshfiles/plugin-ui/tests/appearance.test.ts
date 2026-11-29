@@ -8,8 +8,11 @@ import {
   THEME_PRESETS,
   type ThemeInput,
 } from '../src/theme/appearance.ts'
+import { CHRISTMAS_THEME } from '../src/theme/christmas.ts'
+import { DiffLook } from '../src/theme/diff-look.ts'
 import { PaletteMath, WARM_STONE, type Scheme } from '../src/theme/palette.ts'
 import { ThemeCss } from '../src/theme/theme-css.ts'
+import { NEUTRAL_ROLES, ThemeDefinitionModel } from '../src/theme/theme-definition.ts'
 
 const schemes: readonly Scheme[] = ['light', 'dark']
 const surfaces = { bg: 0, panel: 1, raised: 2 } as const
@@ -58,6 +61,40 @@ describe('appearance presets', () => {
     expect(AppearanceModel.resolveAppearance({ preset: 'moss', accentHue: 30 })).toEqual({ hue: 135, chroma: 0.013, accentHue: 30, contrast: 1 })
     expect(AppearanceModel.resolveAppearance({ preset: 'warm-stone', contrast: 9, greyTint: -1 })).toEqual({ ...WARM_STONE, contrast: 1.5, chroma: 0 })
     expect(AppearanceModel.resolveAppearance({ preset: 'nope' as never })).toEqual(WARM_STONE)
+  })
+})
+
+describe('Noël preset', () => {
+  const settings = { ...DEFAULT_APPEARANCE, preset: 'christmas' } as const
+
+  it('applies both Noël palettes without changing fonts or painting a backdrop', () => {
+    expect(AppearanceModel.activeTheme(settings).definition).toBe(CHRISTMAS_THEME)
+    expect(ThemeDefinitionModel.contrastWarnings(CHRISTMAS_THEME)).toEqual([])
+    expect(AppearanceModel.scenesNeeded(settings)).toEqual([])
+    const css = AppearanceModel.runtimeThemeCss(settings)
+    for (const scheme of schemes) expect(css).toContain(`--dshx-tone-0: ${CHRISTMAS_THEME[scheme].colours.bg};`)
+    expect(css).not.toMatch(/animation:|@keyframes|url\(|--dsh-font-family/u)
+  })
+
+  it.each(schemes)('keeps syntax legible on code panels and diff bands (%s)', scheme => {
+    const { colours, syntax } = CHRISTMAS_THEME[scheme]
+    const hex = PaletteMath.hexToOklch
+    const generated = PaletteMath.palette({ ...ThemeDefinitionModel.baseInput(CHRISTMAS_THEME, scheme), scheme })
+    const pinned = {
+      ...generated,
+      neutral: NEUTRAL_ROLES.map(role => hex(colours[role])),
+      success: { ...generated.success, fg: hex(colours.success) },
+      danger: { ...generated.danger, fg: hex(colours.danger) },
+    }
+    const diff = DiffLook.surfaces(pinned)
+    const lightDiff = DiffLook.text(pinned)
+    for (const [role, colour] of Object.entries(syntax)) {
+      const token = hex(colour)
+      expect(PaletteMath.contrastRatio(token, hex(colours.panel)), role).toBeGreaterThanOrEqual(4.5)
+      const diffToken = scheme === 'light' && (role === 'comment' || role === 'punctuation') ? lightDiff[role] : token
+      for (const [surface, fill] of Object.entries(diff))
+        expect(PaletteMath.contrastRatio(diffToken, fill), `${role} on ${surface}`).toBeGreaterThanOrEqual(4.5)
+    }
   })
 })
 
