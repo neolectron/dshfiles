@@ -2,14 +2,14 @@ import { describe, expect, it } from 'vitest'
 import { PartialArguments } from '@deepseek-ai/dsh-util-values'
 import { ChatSettingsSchema } from '../src/chat-settings.ts'
 import type { ChatGalleryImage, ImageGalleryNode } from '../src/native/chat/image-gallery.ts'
-import { collectChatGalleryImages, readImageOrigin, selectChatImageGallery } from '../src/native/chat/image-gallery.ts'
+import { applyCurrentPreview, collectChatGalleryImages, readImageOrigin, selectChatImageGallery } from '../src/native/chat/image-gallery.ts'
 
 const image = (turn: number, path: string, src: string, seq: number): ChatGalleryImage => ({
   turn,
   path,
   time: seq,
   resultSeq: seq,
-  image: { src, alt: path, original: { kind: 'read-image', resultSeq: seq } },
+  image: { src, alt: path, currentSource: { kind: 'read-image', resultSeq: seq } },
 })
 
 const resolvePath = (path: string): string => path.replace('/workspace/', '').replace(/^\.\//u, '')
@@ -110,7 +110,15 @@ describe('Chat image gallery scope', () => {
     expect(missing.images[missing.initialIndex]).toEqual(fallbackImage)
     const link = selectChatImageGallery({ images: [old, latest], scope: 'turn', origin: { kind: 'link', turn: 1 }, fallbackImage })
     expect(link.images).toEqual([old.image, fallbackImage])
-    expect(link.images[link.initialIndex]?.original).toBeUndefined()
+    expect(link.images[link.initialIndex]?.currentSource).toBeUndefined()
+  })
+
+  it('keeps the saved attachment distinct from the exact prepared current bytes', () => {
+    const saved = image(1, '/workspace/same.png', 'attachment:old', 5).image
+    const prepared = applyCurrentPreview(saved, { status: 'available', receipt: 'fixture', image: { mime: 'image/png', base64: 'iVBORw==' } })
+    expect(saved.current).toBeUndefined()
+    expect(prepared).toMatchObject({ src: 'attachment:old', current: { receipt: 'fixture', src: 'data:image/png;base64,iVBORw==' } })
+    expect(applyCurrentPreview(saved, { status: 'too-large' })).toEqual({ ...saved, currentFailure: 'too-large' })
   })
 
   it('keeps an unindexed opened image in the thread gallery', () => {

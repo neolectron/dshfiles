@@ -131,7 +131,7 @@
       "id": "image-links",
       "title": "Open image links in the gallery",
       "summary": "Image links in a thread open in the gallery, starting on the image you clicked.",
-      "details": "Opening an image link or read_image path shows it in the shared gallery, with the clicked image selected; the gallery defaults to the current Turn and can be configured to include the entire thread. Image actions can hand a verified original to its default desktop app or show it in its containing folder on the owning Host.",
+      "details": "Opening an image link or read_image path shows it in the shared gallery, with the clicked image selected; the gallery defaults to the current Turn and can be configured to include the entire thread. Image actions can open a verified current workspace file in its default app or reveal its folder on the owning Host. A saved read_image result keeps its attachment until the user explicitly previews the current file.",
       "surfaces": ["client", "tool", "api"],
       "surface": "transcriptCard",
       "destination": "transcript",

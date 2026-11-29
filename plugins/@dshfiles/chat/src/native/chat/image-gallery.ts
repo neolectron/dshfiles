@@ -1,7 +1,7 @@
 import type { MessageImageLoader } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { LightboxImage } from '@dshfiles/plugin-ui/components/image-lightbox'
 import type { ImageGalleryScope } from '../../chat-settings.ts'
-import type { ImageDesktopLocator } from '../../image-desktop-api.ts'
+import type { CurrentImagePreview, CurrentImageSource } from '../../image-desktop-api.ts'
 import type { ChatNodeDataMap, ChatNodeKind } from '../contract/chat-nodes.ts'
 import type { ToolCallBlock, UserMessageNode } from '../contract/snapshot.ts'
 
@@ -28,7 +28,20 @@ export interface ChatGalleryImage {
   readonly load?: () => Promise<string>
 }
 
-export type ChatLightboxImage = LightboxImage & { readonly original?: ImageDesktopLocator }
+export type ChatLightboxImage = LightboxImage & {
+  readonly currentSource?: CurrentImageSource
+  readonly current?: { readonly receipt: string; readonly src: string }
+  readonly currentFailure?: 'remote' | 'no-original' | 'too-large'
+}
+
+/** The historical URL is kept separately and never inherits the current-file receipt. */
+export function applyCurrentPreview(image: ChatLightboxImage, reply: CurrentImagePreview): ChatLightboxImage {
+  const { current: _, currentFailure: __, ...saved } = image
+  if (reply.status === 'available' && reply.image !== undefined) {
+    return { ...saved, current: { receipt: reply.receipt, src: `data:${reply.image.mime};base64,${reply.image.base64}` } }
+  }
+  return { ...saved, currentFailure: reply.status === 'available' ? 'no-original' : reply.status }
+}
 
 export type ImageGalleryOrigin =
   | { readonly kind: 'tool'; readonly turn: number | undefined; readonly resultSeq: number | undefined }
@@ -97,17 +110,14 @@ const appendToolImages = (input: {
   const path = block.name === 'read_image' ? recordedPath ?? block.args.text('file_path') ?? block.args.text('path') : undefined
   if (path !== undefined && image !== undefined && result !== undefined) {
     const loaded = loadedImage({ attachment: image.attachment, path, loadImage: input.loadImage })
-    const meta = result.meta
-    const verified = recordedPath !== undefined && typeof meta === 'object' && meta !== null && 'originalVersion' in meta
-      && typeof meta.originalVersion === 'string'
-    const original: ImageDesktopLocator | undefined = verified ? { kind: 'read-image', resultSeq: result.seq } : undefined
+    const currentSource: CurrentImageSource | undefined = recordedPath === undefined ? undefined : { kind: 'read-image', resultSeq: result.seq }
     input.output.push({
       turn: input.turn,
       time: block.time,
       path,
       resultSeq: result.seq,
       ...loaded,
-      image: { ...loaded.image, ...(original === undefined ? {} : { original }) },
+      image: { ...loaded.image, ...(currentSource === undefined ? {} : { currentSource }) },
     })
   } else if (path !== undefined) {
     const src = input.resolveImage(path)

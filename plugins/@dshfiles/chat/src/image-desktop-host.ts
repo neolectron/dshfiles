@@ -1,22 +1,35 @@
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { basename, extname, isAbsolute } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-api-session-controller'
+import type {} from '@deepseek-ai/dsh-api-workspace-files'
 import type {} from '@deepseek-ai/dsh-fs'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-session-query'
 import type {} from '@deepseek-ai/dsh-user-approval'
 import type {} from '@dshfiles/session-source-port'
 import { PluginApiError } from '@dshfiles/dshx/api'
-import { IMAGE_DESKTOP_TOOL, imageDesktopApi, type ImageDesktopTarget } from './image-desktop-api.ts'
+import {
+  CURRENT_IMAGE_LIMIT,
+  IMAGE_DESKTOP_TOOL,
+  imageDesktopApi,
+  type CurrentImagePreview,
+  type CurrentImageSource,
+  type ImageDesktopTarget,
+} from './image-desktop-api.ts'
 
 const refusal = 'The original is not a verified image in this Host’s workspace. Preview the image here or open the original on its owning desktop.'
 const changed = 'The original or its default app changed. Reopen Image actions and confirm the current file.'
 
 /** Native program discovery and launch stay in SessionController; Chat proves the file and its owner. */
-const resolveOriginal = async (ctx: Context, input: ImageDesktopTarget, signal: AbortSignal) => {
-  const id = SessionId(input.sessionId)
+async function withLocalSession<T>(
+  ctx: Context,
+  session: string,
+  signal: AbortSignal,
+  use: (owned: LocalSession, hasRemoteOwner: () => boolean) => Promise<T>,
+) {
+  const id = SessionId(session)
   const sources = ctx.get('sessionSources')
   const hasRemoteOwner = () => sources?.ownerOf(id) !== undefined
   if (hasRemoteOwner()) return { status: 'remote' } as const
@@ -30,29 +43,17 @@ const resolveOriginal = async (ctx: Context, input: ImageDesktopTarget, signal: 
   })
   if (cut === undefined) return { status: 'no-original' } as const
   try {
-    return await inspectCut(ctx, input, cut, hasRemoteOwner, signal)
+    if (hasRemoteOwner()) return { status: 'remote' } as const
+    if (cut.header.cwd === undefined || cut.header.id !== session) return { status: 'no-original' } as const
+    return await use(cut, hasRemoteOwner)
   } finally {
     cut[Symbol.dispose]()
   }
 }
 
-async function inspectCut(
-  ctx: Context,
-  input: ImageDesktopTarget,
-  owned: Awaited<ReturnType<Context['sessionQuery']['observeSession']>>,
-  hasRemoteOwner: () => boolean,
-  signal: AbortSignal,
-) {
-  if (hasRemoteOwner()) return { status: 'remote' } as const
-  const header = owned.header
-  if (header.cwd === undefined || header.id !== input.sessionId) return { status: 'no-original' } as const
-  const controller = ctx.get('sessionController')
-  const fs = ctx.get('fs')
-  if (controller === undefined || fs === undefined) return { status: 'no-desktop' } as const
-  const desktop = controller.workspaceDesktop()
-  if (!desktop.available) return { status: 'no-desktop' } as const
+type LocalSession = Awaited<ReturnType<Context['sessionQuery']['observeSession']>>
 
-  const seq = input.locator.resultSeq
+function resultPath(owned: LocalSession, seq: number): string | undefined {
   // An inherited result belongs to the parent’s workspace, not the fork’s.
   const events = owned.events
   const result = events[seq]
@@ -62,17 +63,9 @@ async function inspectCut(
     result.data.message.isError === true ||
     !result.data.message.content.some(block => block.type === 'image')
   )
-    return { status: 'no-original' } as const
+    return undefined
   const { meta, turn, step, message } = result.data
-  if (
-    typeof meta !== 'object' ||
-    meta === null ||
-    !('path' in meta) ||
-    typeof meta.path !== 'string' ||
-    !('originalVersion' in meta) ||
-    typeof meta.originalVersion !== 'string'
-  )
-    return { status: 'no-original' } as const
+  if (typeof meta !== 'object' || meta === null || !('path' in meta) || typeof meta.path !== 'string' || !isAbsolute(meta.path)) return undefined
   // Verify the result’s paired tool call, rather than trusting a path in an arbitrary tool's presentation metadata.
   let isImageRead = false
   for (let index = seq - 1; index >= owned.inheritedEventCount; index -= 1) {
@@ -82,73 +75,161 @@ async function inspectCut(
     isImageRead = event.data.name === 'read_image' && event.data.turn === turn && event.data.step === step
     break
   }
-  if (!isImageRead) return { status: 'no-original' } as const
-  const path = meta.path
-  if (!isAbsolute(path) || /[\u0000-\u001f\u007f]/u.test(path)) return { status: 'no-original' } as const
+  return isImageRead ? meta.path : undefined
+}
 
-  const options = { signal }
-  // Only identical, verified Host mappings are eligible. Never translate a remote path by spelling.
-  const root = await fs.resolve(header.cwd, options)
+async function localRaster(ctx: Context, cwd: string, path: string, signal: AbortSignal) {
+  const fs = ctx.get('fs')
+  if (fs === undefined || /[\u0000-\u001f\u007f]/u.test(path)) return undefined
+  const options = { signal, cwd }
+  const root = await fs.resolve(cwd, { signal })
   const target = await fs.resolve(path, options)
   const absolutePath = fs.processPath(target)
-  if (!fs.contains(root, target) || !isAbsolute(absolutePath) || !imageExtension(absolutePath)) return { status: 'no-original' } as const
+  if (!fs.contains(root, target) || !isAbsolute(absolutePath) || !imageExtension(absolutePath)) return undefined
   const mapped = fs.processPathFromHostPath(absolutePath)
-  if (mapped === undefined || (await fs.resolve(mapped, options)).targetKey !== target.targetKey) return { status: 'no-original' } as const
+  if (mapped === undefined || (await fs.resolve(mapped, options)).targetKey !== target.targetKey) return undefined
+  if ((await fs.lstat(path, options, signal))?.type !== 'file') return undefined
   const info = await fs.stat(target, signal)
-  if (
-    info?.type !== 'file' ||
-    info.version !== meta.originalVersion ||
-    (await fs.lstat(path, undefined, signal))?.type !== 'file' ||
-    !(await hasImageSignature(fs, target, absolutePath, signal))
-  ) {
-    return { status: 'no-original' } as const
-  }
-  let application: Awaited<ReturnType<Context['sessionController']['workspacePathApplications']>>[number] | undefined
+  return info?.type === 'file' ? { absolutePath, root: root.targetKey, target: target.targetKey, version: info.version, size: info.size } : undefined
+}
+
+type LocalRaster = NonNullable<Awaited<ReturnType<typeof localRaster>>>
+const identityOf = (file: LocalRaster) => [file.absolutePath, file.root, file.target, file.version] as const
+const sameRaster = (left: LocalRaster, right: LocalRaster | undefined) =>
+  right !== undefined && JSON.stringify(identityOf(left)) === JSON.stringify(identityOf(right))
+const receiptTtlMs = 10 * 60 * 1000
+const hosts = new WeakMap<Context, { active: number; receipts: Map<string, { file: LocalRaster; session: string; createdAt: number; expires: number }> }>()
+function hostState(ctx: Context) {
+  const existing = hosts.get(ctx.root)
+  if (existing !== undefined) return existing
+  const state: NonNullable<ReturnType<typeof hosts.get>> = { active: 0, receipts: new Map() }
+  hosts.set(ctx.root, state)
+  return state
+}
+
+async function currentPreview(ctx: Context, input: { sessionId: string; source: CurrentImageSource }, includeImage: boolean, signal: AbortSignal) {
+  const state = hostState(ctx)
+  const { receipts } = state
+  // Hold at most four capped read buffers on this Host. Receipts retain metadata only.
+  if (state.active >= 4) return { status: 'no-original' } as const
+  state.active += 1
   try {
-    application = (await controller.workspacePathApplications({ path: absolutePath }, signal)).find(app => app.default)
-  } catch (error) {
-    // An unavailable association lookup does not disable reveal. A cancellation still wins.
-    signal.throwIfAborted()
-    if (!(error instanceof Error)) throw error
+    return await withLocalSession(ctx, input.sessionId, signal, async (owned, hasRemoteOwner) => {
+      const workspaceFiles = ctx.get('workspaceFiles')
+      const { cwd, id, createdAt } = owned.header
+      const path = input.source.kind === 'file-link' ? input.source.path : resultPath(owned, input.source.resultSeq)
+      if (workspaceFiles === undefined || cwd === undefined || path === undefined) return { status: 'no-original' } as const
+      const before = await localRaster(ctx, cwd, path, signal)
+      if (before === undefined || before.size === undefined || hasRemoteOwner()) return { status: 'no-original' } as const
+      if (before.size > CURRENT_IMAGE_LIMIT) return { status: 'too-large' } as const
+      const read = await workspaceFiles.readBytes(
+        { sessionId: id, workspaceRoot: cwd },
+        before.absolutePath,
+        { range: { offset: 0, length: before.size + 1 } },
+        signal,
+      )
+      const after = await localRaster(ctx, cwd, path, signal)
+      signal.throwIfAborted()
+      const mime = rasterMime(read.data, before.absolutePath)
+      if (
+        hasRemoteOwner() ||
+        !sameRaster(before, after) ||
+        read.absolutePath !== before.absolutePath ||
+        read.version !== before.version ||
+        read.offset !== 0 ||
+        !read.eof ||
+        read.bytes !== before.size ||
+        read.data.length !== before.size ||
+        mime === undefined
+      )
+        return { status: 'no-original' } as const
+      const now = Date.now()
+      for (const [key, value] of receipts) if (value.expires <= now) receipts.delete(key)
+      const first = receipts.keys().next()
+      if (receipts.size >= 128 && !first.done) receipts.delete(first.value)
+      const receipt = randomUUID()
+      receipts.set(receipt, { file: before, session: id, createdAt, expires: now + receiptTtlMs })
+      return { status: 'available', receipt, ...(includeImage ? { image: { mime, base64: Buffer.from(read.data).toString('base64') } } : {}) } as const
+    })
+  } finally {
+    state.active -= 1
   }
-  const after = await fs.stat(target, signal)
-  signal.throwIfAborted()
-  if (hasRemoteOwner()) return { status: 'remote' } as const
-  if (after?.type !== 'file' || after.version !== info.version) return { status: 'no-original' } as const
-  const stamp = createHash('sha256')
-    .update(JSON.stringify([header.id, header.createdAt, seq, root.targetKey, target.targetKey, absolutePath, info.version, application?.id]))
-    .digest('hex')
-  return { status: 'available', absolutePath, application, stamp, controller } as const
+}
+
+const resolveOriginal = (ctx: Context, input: ImageDesktopTarget, signal: AbortSignal) => {
+  return withLocalSession(ctx, input.sessionId, signal, async ({ header }, hasRemoteOwner) => {
+    const receipt = hostState(ctx).receipts.get(input.receipt)
+    if (
+      receipt === undefined ||
+      receipt.expires <= Date.now() ||
+      receipt.session !== header.id ||
+      receipt.createdAt !== header.createdAt ||
+      header.cwd === undefined
+    )
+      return { status: 'no-original' } as const
+    const controller = ctx.get('sessionController')
+    if (controller === undefined || !controller.workspaceDesktop().available) return { status: 'no-desktop' } as const
+    const { absolutePath } = receipt.file
+    if (!sameRaster(receipt.file, await localRaster(ctx, header.cwd, absolutePath, signal))) return { status: 'no-original' } as const
+    let application: Awaited<ReturnType<Context['sessionController']['workspacePathApplications']>>[number] | undefined
+    try {
+      application = (await controller.workspacePathApplications({ path: absolutePath }, signal)).find(app => app.default)
+    } catch (error) {
+      // An unavailable association lookup does not disable reveal. A cancellation still wins.
+      signal.throwIfAborted()
+      if (!(error instanceof Error)) throw error
+    }
+    const unchanged = sameRaster(receipt.file, await localRaster(ctx, header.cwd, absolutePath, signal))
+    signal.throwIfAborted()
+    if (hasRemoteOwner()) return { status: 'remote' } as const
+    if (!unchanged || receipt.expires <= Date.now()) return { status: 'no-original' } as const
+    const stamp = createHash('sha256')
+      .update(JSON.stringify([input.receipt, application?.id]))
+      .digest('hex')
+    return { status: 'available', absolutePath, application, stamp, controller } as const
+  })
 }
 
 const imageExtension = (path: string) => ['.png', '.jpg', '.jpeg', '.gif', '.webp'].includes(extname(path).toLowerCase())
 
-/** Avoid handing an executable or unknown file type to the OS based only on an image-like filename. */
-async function hasImageSignature(
-  fs: Context['fs'],
-  target: Awaited<ReturnType<Context['fs']['resolve']>>,
-  path: string,
-  signal: AbortSignal,
-): Promise<boolean> {
-  const bytes = Buffer.from(await fs.readByteRange(target, { offset: 0, length: 12 }, signal))
+/** Never render active formats or dispatch a file by extension alone. */
+type RasterMime = NonNullable<Extract<CurrentImagePreview, { status: 'available' }>['image']>['mime']
+function rasterMime(data: Uint8Array, path: string): RasterMime | undefined {
+  const bytes = Buffer.from(data.subarray(0, 12))
   switch (extname(path).toLowerCase()) {
     case '.png':
-      return bytes.subarray(0, 8).toString('hex') === '89504e470d0a1a0a'
+      return bytes.subarray(0, 8).toString('hex') === '89504e470d0a1a0a' ? 'image/png' : undefined
     case '.jpg':
     case '.jpeg':
-      return bytes.subarray(0, 3).toString('hex') === 'ffd8ff'
+      return bytes.subarray(0, 3).toString('hex') === 'ffd8ff' ? 'image/jpeg' : undefined
     case '.gif':
-      return ['GIF87a', 'GIF89a'].includes(bytes.subarray(0, 6).toString('latin1'))
+      return ['GIF87a', 'GIF89a'].includes(bytes.subarray(0, 6).toString('latin1')) ? 'image/gif' : undefined
     case '.webp':
-      return bytes.subarray(0, 4).toString('latin1') === 'RIFF' && bytes.subarray(8, 12).toString('latin1') === 'WEBP'
+      return bytes.subarray(0, 4).toString('latin1') === 'RIFF' && bytes.subarray(8, 12).toString('latin1') === 'WEBP' ? 'image/webp' : undefined
     default:
-      return false
+      return undefined
   }
 }
 
 export const imageDesktopHost = imageDesktopApi.host({
+  previewCurrent: async ({ ctx, input, signal, caller, peer }) => {
+    if (
+      caller.kind === 'plugin' ||
+      (caller.kind === 'client' && peer?.principal.kind !== 'owner') ||
+      (caller.kind === 'agent' && caller.sessionId !== input.sessionId)
+    )
+      return { status: 'no-original' }
+    return currentPreview(ctx, input, caller.kind === 'client', signal).catch(() => {
+      signal.throwIfAborted()
+      return { status: 'no-original' }
+    })
+  },
   inspect: async ({ ctx, input, signal, caller, peer }) => {
-    if ((caller.kind === 'client' && peer?.principal.kind !== 'owner') || (caller.kind === 'agent' && caller.sessionId !== input.sessionId)) {
+    if (
+      caller.kind === 'plugin' ||
+      (caller.kind === 'client' && peer?.principal.kind !== 'owner') ||
+      (caller.kind === 'agent' && caller.sessionId !== input.sessionId)
+    ) {
       return { status: 'no-original' }
     }
     const original = await resolveOriginal(ctx, input, signal)

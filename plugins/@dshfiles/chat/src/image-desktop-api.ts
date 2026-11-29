@@ -1,13 +1,28 @@
 import { defineApi, method } from '@dshfiles/dshx/api'
 import * as Schema from 'effect/Schema'
 
-const locator = Schema.Struct({
-  kind: Schema.Literal('read-image'),
-  resultSeq: Schema.Number.check(Schema.isInt(), Schema.isBetween({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER })),
-})
-
-export type ImageDesktopLocator = typeof locator.Type
-const target = Schema.Struct({ sessionId: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256)), locator })
+const sessionId = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256))
+const receipt = Schema.String.check(Schema.isMaxLength(64))
+const source = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal('read-image'),
+    resultSeq: Schema.Number.check(Schema.isInt(), Schema.isBetween({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER })),
+  }),
+  Schema.Struct({ kind: Schema.Literal('file-link'), path: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(4096)) }),
+])
+export type CurrentImageSource = typeof source.Type
+export const CURRENT_IMAGE_LIMIT = 704 * 1024
+const raster = Schema.Literals(['image/png', 'image/jpeg', 'image/gif', 'image/webp'])
+const preview = Schema.Union([
+  Schema.Struct({
+    status: Schema.Literal('available'),
+    receipt,
+    image: Schema.optional(Schema.Struct({ mime: raster, base64: Schema.String.check(Schema.isMaxLength(Math.ceil(CURRENT_IMAGE_LIMIT / 3) * 4)) })),
+  }),
+  Schema.Struct({ status: Schema.Literals(['remote', 'no-original', 'too-large']) }),
+])
+export type CurrentImagePreview = typeof preview.Type
+const target = Schema.Struct({ sessionId, receipt })
 export type ImageDesktopTarget = typeof target.Type
 const availability = Schema.Union([
   Schema.Struct({ status: Schema.Literal('available'), application: Schema.NullOr(Schema.String), stamp: Schema.String }),
@@ -22,11 +37,18 @@ export const imageDesktopApi = defineApi({
   owner: '@dshfiles/chat',
   version: 1,
   methods: {
+    previewCurrent: method({
+      input: Schema.Struct({ sessionId, source }),
+      output: preview,
+      description:
+        'Prepare a bounded preview of the current local workspace image (not its historical attachment). The owning browser receives image bytes; the same-Session agent receives only the receipt. Do not assume this is the image from a past read_image.',
+      tool: { name: 'chat_image_desktop_preview_current', readOnly: true },
+    }),
     inspect: method({
       input: target,
       output: availability,
       description:
-        'Check desktop actions for the original of a successful read_image result sequence in this Session. Returns the OS default image app and the current file stamp when available.',
+        'Check desktop actions for a current-file receipt from chat_image_desktop_preview_current. Returns the OS default image app and stamp when the previewed file is unchanged.',
       tool: { name: 'chat_image_desktop_inspect', readOnly: true },
     }),
     act: method({

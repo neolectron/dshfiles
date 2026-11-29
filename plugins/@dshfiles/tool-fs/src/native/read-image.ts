@@ -87,8 +87,6 @@ const IMAGE_VALUE_SCHEMA = {
 export interface ImageReadValue {
   /** Canonical absolute path in the filesystem provider's execution world. */
   path: string
-  /** Backend freshness token only when the regular file was unchanged across the read. */
-  originalVersion?: string
   image: {
     attachmentId: string
     mediaType: ImageMediaType
@@ -300,11 +298,10 @@ export function applyReadImageTool(ctx: Context): void {
         properties: {
           path: { type: 'string', required: true, description: 'Canonical absolute path in the filesystem execution world.' },
           image: IMAGE_VALUE_SCHEMA,
-          originalVersion: { type: 'string', description: 'Opaque verified original file version.' },
         },
       },
       render: (_args, value) => imageReadContent(value),
-      // Persist the resolved path and verified original version. Do not copy the attachment reference
+      // Persist the resolved path only. The attachment reference is NOT copied
       // here: the settled `content` already carries the image block with the
       // complete reference, so a second copy would keep two records of one fact —
       // and a `tools/post-execute` hook that legitimately replaces the content
@@ -312,7 +309,7 @@ export function applyReadImageTool(ctx: Context): void {
       // returns. The path needs its own structured record because the content
       // carries it only as model-facing envelope text, which the client does not
       // parse.
-      presentationMeta: (_args, value) => ({ path: value.path, ...(value.originalVersion === undefined ? {} : { originalVersion: value.originalVersion }) }),
+      presentationMeta: (_args, value) => ({ path: value.path }),
     },
     // Content-addressed attachment writes are idempotent, so concurrent reads
     // of the same file cannot conflict.
@@ -345,9 +342,6 @@ export function applyReadImageTool(ctx: Context): void {
       // aggregate bound applies beside the per-image bound.
       const byteCap = Math.min(attachments.imageLimits.maxImageBytes, attachments.imageLimits.maxMessageImageBytes)
       const data = await ctx.fs.readBytes(target, exec.signal, byteCap)
-      const afterRead = await ctx.fs.stat(target, exec.signal).catch(() => undefined)
-      exec.signal.throwIfAborted()
-      const originalVersion = afterRead?.type === 'file' && afterRead.version === info.version ? info.version : undefined
       const mediaType = declared ?? sniffImageMediaType(data)
       if (mediaType === undefined) {
         throw new ImageInputError(
@@ -369,7 +363,6 @@ export function applyReadImageTool(ctx: Context): void {
       ctx.emit('fs/observed', target, { kind: 'present', version: info.version }, exec)
       const value: ImageReadValue = {
         path: ctx.fs.processPath(target),
-        ...(originalVersion === undefined ? {} : { originalVersion }),
         image: {
           attachmentId: ref.attachmentId,
           mediaType: ref.mediaType,

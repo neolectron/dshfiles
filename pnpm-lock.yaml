@@ -2600,6 +2600,9 @@ importers:
       '@deepseek-ai/dsh-api-session-controller':
         specifier: 'catalog:'
         version: 0.2.2-rc.2(1f43b3d9dd1e6635893db5959cc68ec6)
+      '@deepseek-ai/dsh-api-workspace-files':
+        specifier: 0.2.2-rc.2
+        version: 0.2.2-rc.2(@deepseek-ai/cordis@4.1.0)(@deepseek-ai/dsh-subprocess@0.2.2-rc.2)
       '@deepseek-ai/dsh-attachment':
         specifier: 0.2.2-rc.2
         version: 0.2.2-rc.2(@deepseek-ai/cordis@4.1.0)(@deepseek-ai/dsh-brand@0.2.2-rc.2)(@deepseek-ai/dsh-error@0.2.2-rc.2)

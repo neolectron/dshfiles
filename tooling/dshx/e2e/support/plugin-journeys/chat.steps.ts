@@ -5,7 +5,7 @@ import { release } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { Given, When, Then } from '../bdd.js'
-import { bootComposedPluginProfile } from '../boot.js'
+import { bootComposedPluginProfile, type BootedProfile } from '../boot.js'
 import { profileFor, recordAssertion, finishJourneyAssertions, visitIsolatedPluginProfile } from '../steps.js'
 import { seedFailedFirstRequestSession, seedInterruptedSession } from '../seed-interrupted-session.mjs'
 import { seedChatImageLinkSession } from '../seed-chat-image-link-session.mjs'
@@ -443,6 +443,7 @@ When('a chat thread with a local image link is opened', async ({ page }: { page:
 })
 
 const galleryDesktopEvidence = new WeakMap<Page, Awaited<ReturnType<typeof seedFakeGalleryDesktop>>>()
+const galleryProfiles = new WeakMap<Page, BootedProfile>()
 
 Given('a scratch Chat with verified original images and an inert desktop is booted', async ({ page }: { page: Page }) => {
   test.skip(process.platform !== 'linux' || release().toLowerCase().includes('microsoft'), 'This fixture replaces only the stock Linux desktop adapters.')
@@ -458,6 +459,7 @@ Given('a scratch Chat with verified original images and an inert desktop is boot
       return { hostPathPrefix: desktop.hostPathPrefix }
     },
   })
+  galleryProfiles.set(page, profile)
   await visitIsolatedPluginProfile(page, profile)
 })
 
@@ -472,6 +474,14 @@ When('the user opens the image actions with the keyboard', async ({ page }: { pa
   await expect(lightbox.getByRole('button', { name: 'Close image preview' })).toBeFocused()
   await page.keyboard.press('Shift+Tab')
   const trigger = lightbox.getByRole('button', { name: 'Image actions' })
+  await expect(trigger).toBeFocused()
+  await page.keyboard.press('Shift+F10')
+  await expect(page.getByRole('menuitem', { name: 'Open in Gallery fixture viewer' })).toHaveCount(0)
+  const prepare = page.getByRole('menuitem', { name: 'Preview current file' })
+  await prepare.focus()
+  await page.keyboard.press('Enter')
+  await expect(lightbox.getByText('Current file', { exact: true })).toBeVisible()
+  await expect(lightbox.getByRole('img', { name: 'blue.png', exact: true })).toHaveAttribute('src', /^data:image\/png;base64,/)
   await expect(trigger).toBeFocused()
   await page.keyboard.press('Shift+F10')
   await expect(page.getByRole('menuitem', { name: 'Open in Gallery fixture viewer' })).toBeVisible()
@@ -492,17 +502,36 @@ Then('the gallery hands the selected original to the inert app and file manager 
   await page.keyboard.press('Enter')
   const open = menu.getByRole('menuitem', { name: 'Open in Gallery fixture viewer' })
   await open.focus()
+  await expect(open).toBeFocused()
   await page.keyboard.press('Enter')
   const calls = () => readFile(fake.calls, 'utf8').then(
     text => text.trim().split('\n').map(line => JSON.parse(line)),
     (error: { code?: string }) => error.code === 'ENOENT' ? [] : Promise.reject(error),
   )
-  await expect.poll(calls).toEqual([{ action: 'open', path: join(fake.source, 'nested', 'blue.png') }])
-  await page.setViewportSize({ width: 390, height: 844 })
+  await expect.poll(calls).toEqual([{ action: 'open', path: join(fake.source, 'nested', 'blue.png') }]).catch(error => {
+    const host = galleryProfiles.get(page)
+    if (host !== undefined) {
+      const diagnostic = host.output().split('\n').filter(line => /(?:EADDRINUSE|ERR_[A-Z_]+|FATAL ERROR|uncaughtException|unhandledRejection|TypeError:|ReferenceError:|^\s+at )/u.test(line)).slice(-12)
+      console.error(`Scratch Host exit=${host.host.exitCode}, signal=${host.host.signalCode}; error indicators: ${diagnostic.length}`)
+      for (const line of diagnostic) {
+        const identifier = line.match(/\b(?:EADDRINUSE|ERR_[A-Z_]+|FATAL ERROR|uncaughtException|unhandledRejection|TypeError|ReferenceError)\b|\bat [\w.$<>]+/u)
+        if (identifier !== null) console.error(identifier[0])
+      }
+    }
+    throw error
+  })
   await trigger.focus()
   await page.keyboard.press('ArrowRight')
   await expect(lightbox.getByRole('img', { name: 'red.png', exact: true })).toBeVisible()
+  await expect(lightbox.getByText('Current file', { exact: true })).toHaveCount(0)
   await expect(trigger).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(lightbox).toBeHidden()
+  await page.setViewportSize({ width: 390, height: 844 })
+  const link = page.getByRole('button', { name: 'red.png', exact: true }).first()
+  await link.click()
+  await expect(lightbox.getByText('Current file', { exact: true })).toBeVisible()
+  await expect(lightbox.getByRole('img', { name: 'red.png', exact: true })).toHaveAttribute('src', /^data:image\/png;base64,/)
   const box = await trigger.boundingBox()
   expect(box?.width).toBeGreaterThanOrEqual(44)
   expect(box?.height).toBeGreaterThanOrEqual(44)

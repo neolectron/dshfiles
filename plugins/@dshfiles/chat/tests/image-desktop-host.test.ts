@@ -3,17 +3,19 @@ import { mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import type { Context } from '@deepseek-ai/cordis'
 import { SessionId, SessionLogOffset, SessionSeq } from '@deepseek-ai/dsh-session'
 import { createToolResultMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import { createTestHost } from '@dshfiles/dshx/testing'
 import { expect, it, vi } from 'vitest'
+import { CURRENT_IMAGE_LIMIT } from '../src/image-desktop-api.ts'
 import { imageDesktopHost } from '../src/image-desktop-host.ts'
 
 const packageId = '@dshfiles/chat'
 const apiId = 'chat-image-desktop'
 const sessionId = SessionId('session-image-actions-test')
 const resultSeq = SessionSeq(2)
-const input = { sessionId, locator: { kind: 'read-image', resultSeq } }
+const historySource = { kind: 'read-image', resultSeq } as const
 const png = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x01, 0x02])
 
 it('routes registered tools and browser API through the same verified original and native approval', async () => {
@@ -32,10 +34,15 @@ it('routes registered tools and browser API through the same verified original a
     let inherited = false
     let matchingCall = true
     let unknownOwner = false
-    const versionAt = async (path: string) => (await host.ctx.fs.stat(await host.ctx.fs.resolve(path)))?.version
-    const firstVersion = await versionAt(path)
-    expect(firstVersion).toBeDefined()
-    let originalVersion: string | undefined = firstVersion
+    const fs = host.ctx.fs
+    const readBytes = vi.fn<Context['workspaceFiles']['readBytes']>(async (_scope, path, options, signal) => {
+      const target = await fs.resolve(path)
+      const stat = await fs.stat(target, signal)
+      if (stat?.size === undefined || options.range?.length === undefined) throw new Error('Expected a bounded read')
+      const data = await fs.readByteRange(target, { offset: 0, length: options.range.length }, signal)
+      return { absolutePath: fs.processPath(target), version: stat.version, bytes: stat.size, offset: 0, data, eof: true }
+    })
+    host.ctx.provide('workspaceFiles', { readBytes } as never)
     let recordedPath = path
     const callId = ToolCallId('read-original')
     const targetEvent = {
@@ -61,7 +68,7 @@ it('routes registered tools and browser API through the same verified original a
       },
       {
         ...targetEvent,
-        data: { ...targetEvent.data, meta: { path: recordedPath, originalVersion }, message: { ...targetEvent.data.message, content: [{ type: 'image' }] } },
+        data: { ...targetEvent.data, meta: { path: recordedPath }, message: { ...targetEvent.data.message, content: [{ type: 'image' }] } },
       },
     ]
     const observeSession = vi.fn(async () => {
@@ -81,7 +88,27 @@ it('routes registered tools and browser API through the same verified original a
     } as never)
     await host.mount({ apis: [imageDesktopHost], setup() {} }, { packageId })
 
-    const inspect = () => host.runTool({ name: 'chat_image_desktop_inspect', arguments: input, agent: agent as never })
+    const browser = async (method: string, input: Record<string, unknown>) =>
+      (await host.connection.requestApi({ packageId, apiId, method, version: 1, input })).json()
+    const prepare = (source: unknown = historySource, session = sessionId) =>
+      host.runTool({
+        name: 'chat_image_desktop_preview_current',
+        arguments: { sessionId: session, source },
+        agent: agent as never,
+      })
+    const linkReply = await browser('previewCurrent', { sessionId, source: { kind: 'file-link', path: 'original.png' } })
+    expect(JSON.stringify(linkReply)).toContain(Buffer.from(png).toString('base64'))
+    expect(readBytes).toHaveBeenCalledExactlyOnceWith(
+      { sessionId, workspaceRoot: root },
+      path,
+      { range: { offset: 0, length: png.length + 1 } },
+      expect.any(AbortSignal),
+    )
+    const prepared = await prepare()
+    expect(prepared).toMatchObject({ isError: false, value: { status: 'available', receipt: expect.any(String) } })
+    expect(prepared.value).not.toHaveProperty('image')
+    const input = { sessionId, receipt: (prepared.value as { receipt: string }).receipt }
+    const inspect = (patch = {}) => host.runTool({ name: 'chat_image_desktop_inspect', arguments: { ...input, ...patch }, agent: agent as never })
     const inspected = await inspect()
     expect(inspected, JSON.stringify(inspected)).toMatchObject({ isError: false, value: { status: 'available', application: 'Fixture viewer' } })
     const stamp = (inspected.value as { stamp: string }).stamp
@@ -114,18 +141,23 @@ it('routes registered tools and browser API through the same verified original a
     expect(await run('open')).toMatchObject({ isError: true })
     unknownOwner = false
     inherited = true
-    expect(await inspect()).toMatchObject({ isError: false, value: { status: 'no-original' } })
+    expect(await prepare()).toMatchObject({ isError: false, value: { status: 'no-original' } })
     inherited = false
     matchingCall = false
-    expect(await inspect()).toMatchObject({ isError: false, value: { status: 'no-original' } })
+    expect(await prepare()).toMatchObject({ isError: false, value: { status: 'no-original' } })
     matchingCall = true
-    originalVersion = undefined
-    expect(await inspect()).toMatchObject({ isError: false, value: { status: 'no-original' } })
-    originalVersion = firstVersion
+    expect(await inspect({ receipt: 'forged' })).toMatchObject({ isError: false, value: { status: 'no-original' } })
+    expect(await prepare(historySource, SessionId('other-session'))).toMatchObject({ isError: false, value: { status: 'no-original' } })
+    const large = join(root, 'large.png')
+    await writeFile(large, Buffer.alloc(CURRENT_IMAGE_LIMIT + 1))
+    const beforeRefusals = readBytes.mock.calls.length
+    expect(await prepare({ kind: 'file-link', path: large })).toMatchObject({ isError: false, value: { status: 'too-large' } })
+    expect(await prepare({ kind: 'file-link', path: '../outside.png' })).toMatchObject({ isError: false, value: { status: 'no-original' } })
+    expect(readBytes).toHaveBeenCalledTimes(beforeRefusals)
     const link = join(root, 'link.png')
     await symlink(path, link)
     recordedPath = link
-    expect(await inspect()).toMatchObject({ isError: false, value: { status: 'no-original' } })
+    expect(await prepare()).toMatchObject({ isError: false, value: { status: 'no-original' } })
     recordedPath = path
     approval.mockResolvedValueOnce('rejected')
     expect(await run('reveal')).toMatchObject({ isError: true, error: { message: expect.stringContaining('not approved') } })
@@ -140,9 +172,30 @@ it('routes registered tools and browser API through the same verified original a
       return 'allowed-once'
     })
     expect(await run('reveal')).toMatchObject({ isError: true })
-    // The same historical snapshot is already stale at the next menu open, too.
+    // A second inspection does not replace the receipt with the new version.
     expect(await inspect()).toMatchObject({ isError: false, value: { status: 'no-original' } })
+    const read = readBytes.getMockImplementation()
+    if (read === undefined) throw new Error('Missing test read implementation')
+    readBytes.mockImplementationOnce(async (...args) => {
+      const result = await read(...args)
+      await writeFile(path, png)
+      return result
+    })
+    expect(await prepare()).toMatchObject({ isError: false, value: { status: 'no-original' } })
     expect(launch).toHaveBeenCalledTimes(launchCount)
+    const currentReceipt = async () => (await prepare()).value as { status: string; receipt: string }
+    const oldest = await currentReceipt()
+    let latest = oldest
+    for (let index = 0; index < 128; index += 1) latest = await currentReceipt()
+    expect(latest.status).toBe('available')
+    expect(await inspect({ receipt: oldest.receipt })).toMatchObject({ value: { status: 'no-original' } })
+    expect(await inspect({ receipt: latest.receipt })).toMatchObject({ value: { status: 'available' } })
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 10 * 60 * 1000 + 1)
+    try {
+      expect(await inspect({ receipt: latest.receipt })).toMatchObject({ value: { status: 'no-original' } })
+    } finally {
+      clock.mockRestore()
+    }
   } finally {
     await host.dispose()
     await rm(root, { recursive: true, force: true })
