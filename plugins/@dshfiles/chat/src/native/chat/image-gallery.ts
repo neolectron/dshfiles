@@ -1,6 +1,7 @@
 import type { MessageImageLoader } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { LightboxImage } from '@dshfiles/plugin-ui/components/image-lightbox'
 import type { ImageGalleryScope } from '../../chat-settings.ts'
+import type { ImageDesktopLocator } from '../../image-desktop-api.ts'
 import type { ChatNodeDataMap, ChatNodeKind } from '../contract/chat-nodes.ts'
 import type { ToolCallBlock, UserMessageNode } from '../contract/snapshot.ts'
 
@@ -22,12 +23,14 @@ export interface ChatGalleryImage {
   readonly turn: number
   readonly path?: string
   readonly time: number
-  readonly image: LightboxImage
+  readonly image: ChatLightboxImage
   readonly load?: () => Promise<string>
 }
 
+export type ChatLightboxImage = LightboxImage & { readonly original?: ImageDesktopLocator }
+
 export interface ImageGallerySelection {
-  readonly images: readonly LightboxImage[]
+  readonly images: readonly ChatLightboxImage[]
   readonly initialIndex: number
   readonly loaders: readonly ((() => Promise<string>) | undefined)[]
 }
@@ -73,16 +76,21 @@ const appendToolImages = (input: {
   readonly output: ChatGalleryImage[]
 }): void => {
   const block = input.block
-  const path = block.name === 'read_image' ? block.args.text('file_path') ?? block.args.text('path') : undefined
-  const image = 'kind' in block && block.kind === 'tool-result'
-    ? block.content.find(content => content.type === 'image')
-    : undefined
-  if (path !== undefined && image !== undefined) {
+  const result = 'kind' in block && block.kind === 'tool-result' ? block : undefined
+  const image = result?.content.find(content => content.type === 'image')
+  const meta = result?.meta
+  const recordedPath = block.name === 'read_image' && result?.isError === false && image !== undefined && typeof meta === 'object'
+    && meta !== null && 'path' in meta && typeof meta.path === 'string' ? meta.path : undefined
+  const path = block.name === 'read_image' ? recordedPath ?? block.args.text('file_path') ?? block.args.text('path') : undefined
+  if (path !== undefined && image !== undefined && result !== undefined) {
+    const loaded = loadedImage({ attachment: image.attachment, path, loadImage: input.loadImage })
+    const original: ImageDesktopLocator | undefined = recordedPath === undefined ? undefined : { kind: 'read-image', resultSeq: result.seq }
     input.output.push({
       turn: input.turn,
       time: block.time,
       path,
-      ...loadedImage({ attachment: image.attachment, path, loadImage: input.loadImage }),
+      ...loaded,
+      image: { ...loaded.image, ...(original === undefined ? {} : { original }) },
     })
   } else if (path !== undefined) {
     const src = input.resolveImage(path)
@@ -151,7 +159,7 @@ export const selectChatImageGallery = (input: {
   readonly scope: ImageGalleryScope
   readonly selectedPath?: string
   readonly resolvePath: (path: string) => string
-  readonly fallbackImage: LightboxImage
+  readonly fallbackImage: ChatLightboxImage
 }): ImageGallerySelection => {
   const normalizedPath = input.selectedPath === undefined ? undefined : input.resolvePath(input.selectedPath)
   const selected = normalizedPath === undefined
@@ -162,7 +170,10 @@ export const selectChatImageGallery = (input: {
       ? input.images
       : input.images.filter(image => image.turn === selected.turn)
     return {
-      images: images.map(image => image.image),
+      images: images.map(image => image === selected && image.image.original === undefined
+        && image.image.src !== undefined && image.image.src === input.fallbackImage.src && input.fallbackImage.original !== undefined
+        ? { ...image.image, original: input.fallbackImage.original }
+        : image.image),
       initialIndex: images.indexOf(selected),
       loaders: images.map(image => image.load),
     }

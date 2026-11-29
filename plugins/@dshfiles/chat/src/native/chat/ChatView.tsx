@@ -17,7 +17,8 @@ import { ImageLightbox, type ImageLightboxLabels, type LightboxImage } from '@ds
 import { endInteractionAfterPaint } from '@dshfiles/dshx/tracing/client'
 import { isAtOrOutside } from '../contract/group-tree.ts'
 import type { ChatFlowHookContext, ChatViewSlotProps, OpenFileOptions } from '../contract/slots.ts'
-import type { ImageGalleryNode } from './image-gallery.ts'
+import type { ChatLightboxImage, ImageGalleryNode } from './image-gallery.ts'
+import { ImageDesktopActions } from '../../image-desktop-actions.tsx'
 import { collectChatGalleryImages, selectChatImageGallery } from './image-gallery.ts'
 import type { ChatSnapshot } from '../contract/snapshot.ts'
 import { markdownLabels } from '../markdown-labels.ts'
@@ -169,8 +170,8 @@ export function ChatView({
       />
     ),
   }), [renderSlot, codeLabels])
-  const [imagePreview, setImagePreview] = useState<ImagePreview<LightboxImage>>(() =>
-    ImagePreviewRequestModel.imagePreviewClosed<LightboxImage>(),
+  const [imagePreview, setImagePreview] = useState<ImagePreview<ChatLightboxImage>>(() =>
+    ImagePreviewRequestModel.imagePreviewClosed<ChatLightboxImage>(),
   )
   useEffect(() => { setImagePreview(ImagePreviewRequestModel.imagePreviewClosed<LightboxImage>()) }, [sessionId])
   const imageLightboxLabels = useMemo<ImageLightboxLabels>(() => ({
@@ -181,8 +182,11 @@ export function ChatView({
     thumbnail: (position, total) => t('image.thumbnail', { position, total }),
     loading: t('image.loading'),
   }), [t])
-  const openImagePreview = useCallback((image: LightboxImage, path?: string) => {
+  const openImagePreview = useCallback((image: LightboxImage, path?: string, isFileLink = false) => {
     const request = ImagePreviewRequestModel.beginImagePreview()
+    const fallback: ChatLightboxImage = path === undefined || !isFileLink ? image : {
+      ...image, original: { kind: 'file-link', path: resolveWorkspacePath(cwd, path) },
+    }
     setImagePreview(ImagePreviewRequestModel.imagePreviewOpening(request))
     const open = async (): Promise<void> => {
       const firstTurn = railItems[0]
@@ -206,7 +210,7 @@ export function ChatView({
         scope: imageGalleryScope,
         ...(path === undefined ? {} : { selectedPath: path }),
         resolvePath: imagePath => resolveWorkspacePath(cwd, imagePath),
-        fallbackImage: image,
+        fallbackImage: fallback,
       })
       const preview = { images: selection.images, initialIndex: selection.initialIndex }
       setImagePreview(current => ImagePreviewRequestModel.imagePreviewOpened(current, { request, ...preview }))
@@ -313,16 +317,19 @@ export function ChatView({
     startFileOpen({ path: input.path, options: undefined, refusal: input.refusal })
   }, [startFileOpen])
 
-  const requestOpenImageAwareFile = useCallback((path: string, options?: OpenFileOptions) => {
+  const requestOpenImageAwareFile = useCallback((path: string, options?: OpenFileOptions, isFileLink = false) => {
     openMarkdownFileLink({
       path,
       kind: classifyLinkPath(path),
       options,
       resolveImage: fileImages.resolve,
-      openImage: openImagePreview,
+      openImage: (image, path) => { openImagePreview(image, path, isFileLink) },
       openFile: requestOpenFile,
     })
   }, [fileImages, openImagePreview, requestOpenFile])
+  const requestOpenMarkdownFile = useCallback((path: string, options?: OpenFileOptions) => {
+    requestOpenImageAwareFile(path, options, true)
+  }, [requestOpenImageAwareFile])
 
   const requestOpenMarkdownExternalLink = useCallback((href: string) => {
     const kind = (() => {
@@ -692,7 +699,7 @@ export function ChatView({
             {transcript.hasMore && loadingOlder && <div className={css.older}>{t('loading')}</div>}
             <MarkdownDelegateProvider
               getTriggerProps={getMarkdownTriggerProps}
-              openFile={requestOpenImageAwareFile}
+              openFile={requestOpenMarkdownFile}
               openExternalLink={requestOpenMarkdownExternalLink}
               fileImages={fileImages}
               renderCode={renderCode}
@@ -727,7 +734,13 @@ export function ChatView({
         ? createPortal(toBottom, jumpSeat)
         : <div className={css.toBottomSlot}>{toBottom}</div>)}
       {imagePreview.status === 'open' && (
-        <ImageLightbox images={imagePreview.images} initialIndex={imagePreview.initialIndex} labels={imageLightboxLabels} onClose={closeImagePreview} />
+        <ImageLightbox
+          key={sessionId} images={imagePreview.images} initialIndex={imagePreview.initialIndex} labels={imageLightboxLabels} onClose={closeImagePreview}
+          renderActions={index => {
+            const locator = imagePreview.images[index]?.original
+            return <ImageDesktopActions key={`${sessionId}:${index}:${JSON.stringify(locator)}`} target={locator === undefined ? undefined : { sessionId, locator }} t={t} />
+          }}
+        />
       )}
       {fileOpenFailure !== null && (
         <FileOpenErrorDialog
