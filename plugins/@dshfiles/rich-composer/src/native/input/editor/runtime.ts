@@ -1,10 +1,10 @@
 /** The Composer model's private Lexical editor, projections, and node operations. */
 import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
-import type { Klass, LexicalEditor, LexicalNode, NodeKey } from 'lexical'
+import type { Klass, LexicalEditor, LexicalNode, NodeKey, PointType, RangeSelection } from 'lexical'
 import type { QuoteSummary } from '@deepseek-ai/dsh-client-ui-primitives'
 import {
-  $addUpdateTag, $createParagraphNode, $createTextNode, $getAdjacentNode, $isTextNode,
-  $getRoot, $getSelection, $getNodeByKey, $isRangeSelection, $nodesOfType,
+  $addUpdateTag, $createParagraphNode, $createTextNode, $getAdjacentNode, $isElementNode, $isTextNode,
+  $getRoot, $getSelection, $getNodeByKey, $isRangeSelection, $nodesOfType, $setSelection,
   BLUR_COMMAND, CLEAR_HISTORY_COMMAND, COMMAND_PRIORITY_BEFORE_CRITICAL, COMMAND_PRIORITY_CRITICAL, createEditor,
   HISTORY_MERGE_TAG, HISTORIC_TAG, PASTE_TAG,
   RootNode, SELECTION_CHANGE_COMMAND, SKIP_DOM_SELECTION_TAG, KEY_BACKSPACE_COMMAND, KEY_DELETE_COMMAND, HISTORY_PUSH_TAG,
@@ -22,7 +22,7 @@ import { CommandChipNode, $createCommandChipNode, registerCommandChipSeat } from
 import { registerCommandChipSelection } from './command-chip-selection.ts'
 import { registerTextRefDecoration, rescanTextRefs, TextRefNode } from './text-ref.ts'
 import type { EditorProjection, ComposerLayout, ComposerProjectionContent } from './projection.ts'
-import { $composerLayout, $composerProjectionContent, $composerSelection, $projectComposer, detectOffsetOfClipboardOffset } from './projection.ts'
+import { $composerLayout, $composerProjectionContent, $composerSelection, $detectOffsetOfPoint, $projectComposer, detectOffsetOfClipboardOffset } from './projection.ts'
 import { $replaceDetectSpanWithNodes, $replaceDetectSpanWithText } from './span-map.ts'
 import type { DetectSpan } from './span-map.ts'
 
@@ -63,6 +63,18 @@ function $appendParagraphs(text: string): void {
   root.selectEnd()
 }
 
+/**
+ * Whether a remembered selection point still addresses the live document.
+ * Must run inside an editor read or update.
+ * @param point - a point cloned from an earlier committed selection.
+ */
+function $isLivePoint(point: PointType): boolean {
+  const node = $getNodeByKey(point.key)
+  if (node === null || !node.isAttached()) return false
+  if (point.type === 'text') return $isTextNode(node) && point.offset <= node.getTextContentSize()
+  return $isElementNode(node) && point.offset <= node.getChildrenSize()
+}
+
 /** Undo merge window for contiguous typing, in ms (the old machine's mergeWindowMs). */
 const HISTORY_MERGE_DELAY_MS = 1000
 
@@ -88,6 +100,12 @@ export class DraftEditorRuntime {
   /** Live lexicon subscription disposer; undefined until the controller resolves. */
   private lexiconOff: (() => void) | undefined
   private lexiconSource: ObservableSnapshot<Lexicon> | undefined
+  /**
+   * The last committed range selection. Lexical rebuilds the selection from the DOM for some events
+   * (a drop onto another panel), finds it outside the composer and drops it; an unfocused programmatic
+   * insertion then continues from here instead of jumping to the document end.
+   */
+  private retainedSelection: RangeSelection | null = null
 
   /** @param deps - model callbacks used by editor listeners and transforms. */
   constructor(private readonly deps: DraftEditorRuntimeDeps) {
@@ -108,8 +126,7 @@ export class DraftEditorRuntime {
   register(): () => void {
     // A retained draft selection must not move keyboard focus back from another control.
     const preserveExternalSelection = (): false => {
-      const root = this.editor.getRootElement()
-      if (root !== null && !root.contains(root.ownerDocument.activeElement)) {
+      if (this.editor.getRootElement() !== null && !this.focused()) {
         $addUpdateTag(SKIP_DOM_SELECTION_TAG)
       }
       return false
@@ -146,6 +163,9 @@ export class DraftEditorRuntime {
         }
         // A selection-only commit dirties no node; that is what lets the projection reuse its walk.
         if (dirtyLeaves.size > 0 || dirtyElements.size > 0) this.contentRevision += 1
+        // Remember the caret, including the one held at blur and the one after an unfocused insertion.
+        const selection = editorState.read($getSelection)
+        if ($isRangeSelection(selection)) this.retainedSelection = selection.clone()
         this.deps.onUpdate()
       }),
       registerCommandChipSeat(this.editor),
@@ -161,6 +181,23 @@ export class DraftEditorRuntime {
       unregister()
       this.editor.setRootElement(null)
     }
+  }
+
+  /** Whether keyboard focus is inside the mounted editor root. */
+  private focused(): boolean {
+    const root = this.editor.getRootElement()
+    return root !== null && root.contains(root.ownerDocument.activeElement)
+  }
+
+  /**
+   * Put the remembered caret back when an unfocused programmatic insertion found no range selection.
+   * Focused editing keeps Lexical's own selection. Must run inside an editor update.
+   */
+  private $restoreRetainedSelection(): void {
+    if (this.focused() || $isRangeSelection($getSelection())) return
+    const retained = this.retainedSelection
+    if (retained === null || !$isLivePoint(retained.anchor) || !$isLivePoint(retained.focus)) return
+    $setSelection(retained.clone())
   }
 
   /** The latest committed editor projection. */
@@ -271,6 +308,7 @@ export class DraftEditorRuntime {
     const clean = text.replace(REFERENCE_PLACEHOLDER_RE, '')
     if (clean === '') return
     this.applyEdit(() => {
+      this.$restoreRetainedSelection()
       const selection = $getSelection()
       if ($isRangeSelection(selection)) {
         selection.insertText(clean)
@@ -286,14 +324,30 @@ export class DraftEditorRuntime {
 
   /**
    * The live selection as a detect-coordinate span (menu-launcher synthetic
-   * hits replace it on pick); an absent selection answers a collapsed span at
-   * the document end.
+   * hits replace it on pick); an absent selection answers the remembered caret
+   * while unfocused, else a collapsed span at the document end.
    * @returns the ordered [start, end) span in detect coordinates.
    */
   caretSpan(): { start: number; end: number } {
     if (this.projection.selection !== null) return this.projection.selection
+    const retained = this.retainedSpan()
+    if (retained !== null) return retained
     const at = this.projection.detectText.length
     return { start: at, end: at }
+  }
+
+  /** The remembered caret in detect coordinates while unfocused, or null when it no longer maps. */
+  private retainedSpan(): { start: number; end: number } | null {
+    const retained = this.retainedSelection
+    if (retained === null || this.focused()) return null
+    return this.editor.getEditorState().read(() => {
+      if (!$isLivePoint(retained.anchor) || !$isLivePoint(retained.focus)) return null
+      const layout = $composerLayout()
+      const anchor = $detectOffsetOfPoint(layout, retained.anchor)
+      const focus = $detectOffsetOfPoint(layout, retained.focus)
+      if (anchor === null || focus === null) return null
+      return { start: Math.min(anchor, focus), end: Math.max(anchor, focus) }
+    })
   }
 
   /**
@@ -373,6 +427,7 @@ export class DraftEditorRuntime {
     if (references.length === 0) return true
     let applied = false
     this.applyEdit(() => {
+      this.$restoreRetainedSelection()
       const projection = $projectComposer(key => this.occurrenceIdOf(key))
       const at = projection.selection?.end ?? projection.detectText.length
       const before = projection.detectText.slice(0, at)
@@ -403,6 +458,7 @@ export class DraftEditorRuntime {
   insertQuote(text: string, labels: QuoteNodeLabels, summary?: QuoteSummary): boolean {
     let applied = false
     this.applyEdit(() => {
+      this.$restoreRetainedSelection()
       const projection = $projectComposer(key => this.occurrenceIdOf(key))
       const at = projection.selection?.end ?? projection.detectText.length
       applied = $replaceDetectSpanWithNodes({ start: at, end: at }, [$createQuoteNode(text, labels, summary), $createTextNode(' ')])
