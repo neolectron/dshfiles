@@ -47,6 +47,15 @@ Feature: Main view tabs
     And the Plugins and Jujutsu are opened and kept as tabs
     Then the tab shortcuts jump to the first and last tab and cycle between them
 
+  @scenario:main-tabs.ctrl-tab-switcher
+  Scenario: Holding the cycle chord walks a most-recent-first switcher and releasing it switches
+    Given the native tab strip is booted with the most-recent tab switcher
+    When the standalone native tab strip is ready
+    And the Plugins, Jujutsu and Source control are kept as tabs and the Plugins tab is shown again
+    Then holding the next-tab chord lists the tabs most recently shown first and walks them
+    And releasing the chord shows the highlighted tab, and a quick tap returns to the previous one
+    And Escape closes the switcher without switching
+
   @scenario:main-tabs.pwa-shortcuts
   Scenario: Installed-mode shortcuts open, close and reopen a tab
     Given the isolated plugin composition of "@dshfiles/frame-layout, @dshfiles/main-tabs, @dshfiles/jujutsu, @dshfiles/workspace-folder-picker" is booted

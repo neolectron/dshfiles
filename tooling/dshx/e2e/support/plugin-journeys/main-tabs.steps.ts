@@ -1,9 +1,10 @@
 import { expect, type Page } from '@playwright/test'
 import { rm } from 'node:fs/promises'
 import { basename } from 'node:path'
-import { After, Then, When } from '../bdd.js'
+import { After, Given, Then, When } from '../bdd.js'
+import { bootComposedPluginProfile } from '../boot.js'
 import { openGlobalPanel, viewNamePattern } from '../plugin-view-names.js'
-import { finishJourneyAssertions, recordAssertion } from '../steps.js'
+import { finishJourneyAssertions, recordAssertion, visitIsolatedPluginProfile } from '../steps.js'
 import { StartupDialogs } from '../../../packages/dshx/src/project/startup-dialogs.js'
 import { createScratchDirectory, registerWorkspaceFolder } from '../threads.js'
 
@@ -359,6 +360,86 @@ Then('the tab shortcuts jump to the first and last tab and cycle between them', 
     await expect(tab(page, 'Plugins')).toHaveAttribute('aria-selected', 'true')
     await page.keyboard.press(`${primary()}+Alt+BracketLeft`)
     await expect(tab(page, 'Jujutsu')).toHaveAttribute('aria-selected', 'true')
+  })
+  await finishJourneyAssertions(page)
+})
+
+const tabSwitcher = (page: Page) => page.getByRole('listbox', { name: 'Switch tab', exact: true })
+/** The switcher rows' names in order, the highlighted one marked with "*". */
+const switcherSummary = (page: Page): Promise<readonly string[]> =>
+  tabSwitcher(page)
+    .getByRole('option')
+    .evaluateAll(nodes => nodes.map(node => `${node.textContent ?? ''}${node.getAttribute('aria-selected') === 'true' ? '*' : ''}`))
+/** The Web default of mainTabs.next on this feature's macOS visitor: Mod+Alt+], with Mod+Alt held. */
+const holdCycleChord = async (page: Page): Promise<void> => {
+  await page.keyboard.down(primary())
+  await page.keyboard.down('Alt')
+}
+const releaseCycleChord = async (page: Page): Promise<void> => {
+  await page.keyboard.up('Alt')
+  await page.keyboard.up(primary())
+}
+
+Given('the native tab strip is booted with the most-recent tab switcher', async ({ page }: { page: Page }) => {
+  const profile = await bootComposedPluginProfile({
+    packageIds: ['@dshfiles/frame-layout', '@dshfiles/main-tabs', '@dshfiles/jujutsu', '@dshfiles/workspace-folder-picker'],
+    profileLabel: 'main-tabs-ctrl-tab-switcher',
+    cordisPatch: `- id: dshfiles-main-tabs
+  config:
+    enabled: true
+    tabCycleOrder: recent
+`,
+  })
+  await visitIsolatedPluginProfile(page, profile)
+})
+
+When('the Plugins, Jujutsu and Source control are kept as tabs and the Plugins tab is shown again', async ({ page }: { page: Page }) => {
+  await openKept(page, 'Plugins')
+  await openKept(page, 'Jujutsu')
+  await openKept(page, 'Source control')
+  await tab(page, 'Plugins').click()
+  await expect(tab(page, 'Plugins')).toHaveAttribute('aria-selected', 'true')
+  await expect.poll(() => tabSummary(page)).toEqual(['Plugins*', 'History', 'Source control'])
+})
+
+Then('holding the next-tab chord lists the tabs most recently shown first and walks them', async ({ page }: { page: Page }) => {
+  await holdCycleChord(page)
+  await page.keyboard.press('BracketRight')
+  await recordAssertion(page, 'main-tabs-switcher-lists-recent-first', async () => {
+    await expect(tabSwitcher(page)).toBeVisible()
+    // Strip order would move to History; most recent first puts Source control next.
+    await expect.poll(() => switcherSummary(page)).toEqual(['Plugins', 'Source control*', 'History'])
+    await expect(tab(page, 'Plugins')).toHaveAttribute('aria-selected', 'true')
+  })
+  await page.keyboard.press('BracketRight')
+  await recordAssertion(page, 'main-tabs-switcher-walks-while-held', () =>
+    expect.poll(() => switcherSummary(page)).toEqual(['Plugins', 'Source control', 'History*']),
+  )
+})
+
+Then('releasing the chord shows the highlighted tab, and a quick tap returns to the previous one', async ({ page }: { page: Page }) => {
+  await releaseCycleChord(page)
+  await recordAssertion(page, 'main-tabs-switcher-release-switches', async () => {
+    await expect(tabSwitcher(page)).toBeHidden()
+    await expect(tab(page, 'Jujutsu')).toHaveAttribute('aria-selected', 'true')
+    await expect(jujutsuPage(page)).toBeVisible()
+  })
+  await page.keyboard.press(`${primary()}+Alt+BracketRight`)
+  await recordAssertion(page, 'main-tabs-switcher-quick-tap-toggles', async () => {
+    await expect(tabSwitcher(page)).toBeHidden()
+    await expect(tab(page, 'Plugins')).toHaveAttribute('aria-selected', 'true')
+  })
+})
+
+Then('Escape closes the switcher without switching', async ({ page }: { page: Page }) => {
+  await holdCycleChord(page)
+  await page.keyboard.press('BracketRight')
+  await expect(tabSwitcher(page)).toBeVisible()
+  await page.keyboard.press('Escape')
+  await releaseCycleChord(page)
+  await recordAssertion(page, 'main-tabs-switcher-escape-cancels', async () => {
+    await expect(tabSwitcher(page)).toBeHidden()
+    await expect(tab(page, 'Plugins')).toHaveAttribute('aria-selected', 'true')
   })
   await finishJourneyAssertions(page)
 })

@@ -654,15 +654,27 @@
     {
       "id": "tab-keyboard",
       "title": "Jump between tabs from the keyboard",
-      "summary": "Jump between tabs and close them from the keyboard, with keys you can change in Settings.",
-      "details": "Close active tab closes the active tab without archiving its thread; it ships without a default because DSH's own page.close owns Mod+W, and is bound in Settings \u203a Shortcuts. Mod+1\u20268 jump to a tab and Mod+9 to the last one, Ctrl+Tab and Ctrl+Shift+Tab cycle (Desktop); the browser keeps those keys, so the Web defaults are Mod+Alt+1\u20269 and Mod+Alt+] / [. All are rebindable in Settings \u203a Shortcuts. Arrow keys, Enter and Delete work inside the focused strip. Mod+T (Web: Mod+Alt+T) opens a new tab. In an installed app (standalone display mode) Mod+T, Mod+Shift+T and Mod+W act directly instead of reaching the browser's own chords.",
+      "summary": "Jump between tabs and close them from the keyboard, or switch most recent first with Ctrl+Tab, with keys you can change in Settings.",
+      "details": "Close active tab closes the active tab without archiving its thread; it ships without a default because DSH's own page.close owns Mod+W, and is bound in Settings \u203a Shortcuts. Mod+1\u20268 jump to a tab and Mod+9 to the last one, Ctrl+Tab and Ctrl+Shift+Tab cycle (Desktop); the browser keeps those keys, so the Web defaults are Mod+Alt+1\u20269 and Mod+Alt+] / [. All are rebindable in Settings \u203a Shortcuts. With tabCycleOrder set to recent, Next tab and Previous tab open a switcher over the current tab set, most recently shown first (the tabs machine's per-browser activation clock): hold the bound chord's modifiers (all but Shift) and press its key to walk, Shift walks back, releasing a held modifier shows the highlighted tab, Escape or a click outside cancels, Enter or a row click picks; a quick tap toggles to the previous tab. A chord without a modifier keeps the switcher open until Enter, a click or Escape. The default, strip, keeps cycling in strip order. Arrow keys, Enter and Delete work inside the focused strip. Mod+T (Web: Mod+Alt+T) opens a new tab. In an installed app (standalone display mode) Mod+T, Mod+Shift+T and Mod+W act directly instead of reaching the browser's own chords.",
       "surfaces": ["client", "integration"],
       "surface": "command",
       "destination": "none",
       "currentSurface": "keyboard: tab jumps",
-      "configuration": [],
-      "states": ["bound", "unbound-on-conflict"],
-      "failureModes": ["A default another command already owns leaves that tab command listed but unbound."],
+      "configuration": [
+        {
+          "key": "tabCycleOrder",
+          "defaultValue": "strip",
+          "constraints": "strip cycles to the neighbouring tab at once; recent opens the most-recent-first switcher on the same rebindable Next tab / Previous tab commands. Applies live.",
+          "choices": ["strip", "recent"],
+          "coveredBy": ["main-tabs.machine-unit-jump-and-cycle", "main-tabs.ctrl-tab-switcher", "main-tabs.switcher-unit-hold"]
+        }
+      ],
+      "states": ["bound", "unbound-on-conflict", "switcher-closed", "switcher-open", "switcher-sticky"],
+      "failureModes": [
+        "A default another command already owns leaves that tab command listed but unbound.",
+        "Without a mounted switcher overlay (the shell.beforeMain seat never rendered) Next tab and Previous tab fall back to strip order.",
+        "A lost window focus while the chord is held cancels the switcher instead of switching."
+      ],
       "externalDependencies": [],
       "verification": [
         {
@@ -680,6 +692,29 @@
           "id": "main-tabs.machine-unit-jump-and-cycle",
           "file": "plugins/@dshfiles/main-tabs/src/tabs-machine.test.ts",
           "testName": "jumps to a tab by position and cycles with wrap-around"
+        },
+        {
+          "kind": "gherkin",
+          "id": "main-tabs.ctrl-tab-switcher",
+          "featureFile": "tooling/dshx/e2e/features/main-tabs.feature"
+        },
+        {
+          "kind": "unit-test",
+          "id": "main-tabs.switcher-unit-recent-order",
+          "file": "plugins/@dshfiles/main-tabs/src/tab-switcher.test.ts",
+          "testName": "follows what was shown last, survives closing a tab and puts a reopened tab back on top"
+        },
+        {
+          "kind": "unit-test",
+          "id": "main-tabs.switcher-unit-hold",
+          "file": "plugins/@dshfiles/main-tabs/src/tab-switcher.test.ts",
+          "testName": "opens on the previous tab, walks forward and back with wrap-around, and switches when Ctrl is released"
+        },
+        {
+          "kind": "unit-test",
+          "id": "main-tabs.switcher-unit-overlay",
+          "file": "plugins/@dshfiles/main-tabs/src/tab-switcher-overlay.test.tsx",
+          "testName": "lists tabs in recent order, follows the held chord, and switches on the modifier release"
         },
         {
           "kind": "unit-test",

@@ -37,6 +37,8 @@ import { TabMenuItems } from './tab-menu-items.js'
 import { effectiveTabPreferences } from './tab-preferences-policy.js'
 import { installThreadLinkClicks } from './thread-link-click.js'
 import { TabStrip, threadTabStatus, type TabView } from './tab-strip.js'
+import { createTabSwitcher, holdModifiersOf, recentTabOrder } from './tab-switcher.js'
+import { TabSwitcherOverlay } from './tab-switcher-overlay.js'
 import { useFailedThreadIds } from './failed-threads.js'
 import { DEFAULT_TAB_PREFERENCES, START_TAB_ID, tabIdOf, tabsMachine, type TabPreferences, type TabsEvent } from './tabs-machine.js'
 import { DEFAULT_CLOSE_BUTTON_POSITION, type HostTarget } from '@dshfiles/workbench/tabs'
@@ -299,6 +301,16 @@ export default defineClient({
       actor.send(event)
       if (event.type === 'tab.select') selectThreadTab(event.tabId)
     }
+    // Ctrl+Tab in most-recent order (the tabCycleOrder setting). The tabs machine's activation clock already orders
+    // tabs by when they were last shown, per browser and per tab set, so the switcher reads it instead of a second log.
+    let tabCycleOrder: 'strip' | 'recent' = 'strip'
+    const tabSwitcher = createTabSwitcher(tabId => sendStripEvent({ type: 'tab.select', tabId }))
+    const pressTabSwitcher = (commandId: ShortcutCommandId, direction: 1 | -1): boolean => {
+      const snapshot = actor.getSnapshot()
+      const set = snapshot.context.sets[snapshot.context.scopeKey]
+      const binding = ctx.shortcuts.catalog.getSnapshot().find(entry => entry.id === commandId)?.binding
+      return tabSwitcher.press({ order: recentTabOrder(set?.tabs ?? [], set?.activeTabId ?? null), direction, hold: holdModifiersOf(binding) })
+    }
     const tabsEnabled = (): boolean => actor.getSnapshot().matches('on')
     const currentSet = () => {
       const snapshot = actor.getSnapshot()
@@ -396,6 +408,10 @@ export default defineClient({
             focusThreadInSidebar = settings.value?.focusThreadInSidebar ?? true
             if (preferences !== null) actor.send({ type: 'preferences.changed', preferences })
           }, [preferences, settings.value?.focusThreadInSidebar])
+          const cycleOrder = settings.value?.tabCycleOrder ?? 'strip'
+          useEffect(() => {
+            tabCycleOrder = cycleOrder
+          }, [cycleOrder])
 
           const snapshot = useSyncExternalStore(subscribeActor, () => actor.getSnapshot())
           // Observe the same default binding the native Conversation renders,
@@ -608,10 +624,16 @@ export default defineClient({
             const snapshotWithProjects = projectChips === undefined ? withProjects : { ...withProjects, projectChips }
             publication.update(snapshotWithProjects, () => <StartPage sections={startSections()} t={props.t} />, startContentVersion)
           })
-          if (!showStrip) return null
+          // The switcher lists the same tab set under the Workbench too, so it renders whether or not the strip does.
+          const switcher =
+            cycleOrder === 'recent' && snapshot.matches('on') ? (
+              <TabSwitcherOverlay switcher={tabSwitcher} tabs={tabs} t={props.t} mac={ctx.shortcuts.platform === 'macos'} />
+            ) : null
+          if (!showStrip) return switcher
 
           return (
             <div data-dshfiles-main-tabs="" style={{ display: 'contents' }}>
+              {switcher}
               <TabStrip
                 tabs={tabs}
                 send={sendStripEvent}
@@ -762,6 +784,7 @@ export default defineClient({
                 status: 'handled',
                 run: () => {
                   if (command.event.type === 'tab.new') ctx.layout.beginNavigation()
+                  if (command.event.type === 'tab.cycle' && tabCycleOrder === 'recent' && pressTabSwitcher(commandId, command.event.direction)) return
                   actor.send(command.event)
                 },
               }

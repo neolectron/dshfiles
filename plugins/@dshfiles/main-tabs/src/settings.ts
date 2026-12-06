@@ -33,6 +33,16 @@ export const mainTabsSettings = defineSettings({
     ])
       .default('project')
       .description('Whether tabs are kept per project or shared by all of them.'),
+    tabCycleOrder: Schema.union([
+      Schema.const('strip').description('Strip order: Next tab and Previous tab move to the neighbouring tab in the strip at once.'),
+      Schema.const('recent').description(
+        'Most recent first: Next tab opens a switcher listing the open tabs by when you last showed them. Keep the modifier held and press the key again to walk it (Shift goes back); release the modifier to switch, or press Escape to cancel.',
+      ),
+    ])
+      .default('strip')
+      .description(
+        'What the Next tab and Previous tab shortcuts do (Desktop: Ctrl+Tab / Ctrl+Shift+Tab, Linux Desktop: Ctrl+Shift+] / [, Web: Mod+Alt+] / [; rebindable in Settings › Shortcuts).',
+      ),
   }),
   applies: 'live',
 })
