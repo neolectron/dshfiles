@@ -15,4 +15,12 @@ describe('unified pane settings', () => {
     expect(fields.bottomPanel?.meta.hidden).not.toBe(true)
     expect(fields.demoPanels?.meta.hidden).not.toBe(true)
   })
+
+  it('keeps thread panels following the thread on screen unless the user chooses to keep them on their own thread', () => {
+    expect(workbenchSettings.schema({})).toMatchObject({ threadPanels: 'follow' })
+    expect(workbenchSettings.schema({ threadPanels: 'keep' })).toMatchObject({ threadPanels: 'keep' })
+    // A saved value outside the two choices (read untyped, as a stored profile is) is refused.
+    expect(() => workbenchSettings.schema(JSON.parse('{"threadPanels":"all"}'))).toThrow()
+    expect(workbenchSettings.schema.dict?.threadPanels?.meta.hidden).not.toBe(true)
+  })
 })

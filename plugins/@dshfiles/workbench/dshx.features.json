@@ -684,7 +684,7 @@
       "id": "thread-facets",
       "title": "Open thread facets from any pane's view chooser",
       "summary": "Open a thread panel such as Changes, Cost or Jobs in any pane from its view chooser.",
-      "details": "Every pane's Choose a view lists the native right-pane page types that offer a guide entry (Changes, Cost, Jobs, Workspace files, Jujutsu, Editor, Land) under This thread, with their guide title, description, icon and order. Picking one opens that page for the on-screen thread in the chooser's own pane; its body renders through the sidebar.right.pane.tab seat with the thread's sessionId. An open facet follows the thread on screen: switching threads puts the new thread's page in the same place, and while no thread is on screen (a new-thread draft, a destination page) the facet keeps its place.",
+      "details": "Every pane's Choose a view lists the native right-pane page types that offer a guide entry (Changes, Cost, Jobs, Workspace files, Jujutsu, Editor, Land) under This thread, with their guide title, description, icon and order. Picking one opens that page for the on-screen thread in the chooser's own pane; its body renders through the sidebar.right.pane.tab seat with the thread's sessionId. An open facet follows the thread on screen: switching threads puts the new thread's page in the same place, and while no thread is on screen (a new-thread draft, a destination page) the facet keeps its place. With threadPanels set to keep (Thread panels: Stay on their own thread), an open facet stays on the thread it was opened for instead: its tab title names that thread, and the on-screen thread's page of the same kind opens beside it rather than in its place.",
       "reach": [
         "seed tool-call-thread",
         "press ControlOrMeta+Alt+KeyT",
@@ -696,12 +696,21 @@
       "surface": "threadFacet",
       "destination": "thread-panel",
       "currentSurface": "workbench: Choose a view › This thread",
-      "configuration": [],
-      "states": ["listed", "no-thread", "opened", "following", "kept-without-thread", "closed"],
+      "configuration": [
+        {
+          "key": "threadPanels",
+          "defaultValue": "follow",
+          "constraints": "follow (Thread panels: Follow the thread on screen) or keep (Thread panels: Stay on their own thread). keep makes sidebar-right project every loaded thread's shown panels, so a placed page keeps its own thread, named in its tab, while that thread stays in the resident window (dshfiles-sidebar-right residentThreads). Applies live.",
+          "choices": ["follow", "keep"],
+          "coveredBy": ["workbench.thread-panels-default", "workbench.thread-panels-keep", "workbench.thread-panels-keep-title"]
+        }
+      ],
+      "states": ["listed", "no-thread", "opened", "following", "kept-without-thread", "closed", "kept-on-own-thread"],
       "failureModes": [
         "With no thread on screen the rows are withdrawn and one line says to open a thread; nothing is asked of the native owner.",
         "Only the single page of a kind follows the thread; addressed resources (a file, one of several terminals) stay with the thread that opened them.",
-        "Each thread keeps its own native page record, so a facet closed while another thread is on screen can reappear when its thread returns."
+        "Each thread keeps its own native page record, so a facet closed while another thread is on screen can reappear when its thread returns.",
+        "Under keep, a facet of a thread that leaves the resident window (sidebar-right residentThreads) closes with that thread's loaded tabs; raise residentThreads (0 keeps every visited thread) to keep more."
       ],
       "externalDependencies": [],
       "onboarding": {
@@ -753,6 +762,24 @@
           "id": "workbench.thread-facets-skip-local-draft",
           "file": "plugins/@dshfiles/workbench/src/thread-on-screen.test.ts",
           "testName": "reads a New-thread draft as no thread until the Host created it, then as that thread"
+        },
+        {
+          "kind": "unit-test",
+          "id": "workbench.thread-panels-default",
+          "file": "plugins/@dshfiles/workbench/src/settings.test.ts",
+          "testName": "keeps thread panels following the thread on screen unless the user chooses to keep them on their own thread"
+        },
+        {
+          "kind": "unit-test",
+          "id": "workbench.thread-panels-keep",
+          "file": "plugins/@dshfiles/workbench/src/facet-following.test.ts",
+          "testName": "never keeps an unlisted page for another thread: its record is really gone"
+        },
+        {
+          "kind": "unit-test",
+          "id": "workbench.thread-panels-keep-title",
+          "file": "plugins/@dshfiles/workbench/src/facet-following.test.ts",
+          "testName": "names the thread in a kept panel title only under keep and only when its title is known"
         }
       ],
       "telemetry": [
@@ -845,7 +872,15 @@
       "surface": "infrastructure",
       "destination": "none",
       "currentSurface": "right-pane: native preview, diff and terminal resources",
-      "configuration": [],
+      "configuration": [
+        {
+          "key": "threadPanels",
+          "defaultValue": "follow",
+          "constraints": "follow (Thread panels: Follow the thread on screen) or keep (Thread panels: Stay on their own thread). keep makes sidebar-right project every loaded thread's shown panels, so a placed page keeps its own thread, named in its tab, while that thread stays in the resident window (dshfiles-sidebar-right residentThreads). Applies live.",
+          "choices": ["follow", "keep"],
+          "coveredBy": ["workbench.thread-panels-projection"]
+        }
+      ],
       "states": ["preview", "review", "terminal", "hidden", "restored"],
       "failureModes": [
         "Without the owned sidebar-right cooperation native resources retain their original native surface; the workbench never fakes a tab occurrence or terminal lifecycle."
@@ -856,6 +891,12 @@
           "kind": "gherkin",
           "id": "workbench.slots-stay-compatible",
           "featureFile": "tooling/dshx/e2e/features/workbench.feature"
+        },
+        {
+          "kind": "unit-test",
+          "id": "workbench.thread-panels-projection",
+          "file": "plugins/@dshfiles/workbench/src/facet-following.test.ts",
+          "testName": "asks the native owner to project every loaded thread only under keep"
         }
       ],
       "telemetry": [

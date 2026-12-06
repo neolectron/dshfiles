@@ -1,4 +1,22 @@
 /** The follow/rebind/settle lifecycle of the facet pages a lost thread left on screen. */
+
+/**
+ * The Workbench `threadPanels` setting. `follow`: a placed facet page follows the thread on screen. `keep`: it stays on
+ * the thread it was opened for; the native owner keeps projecting that thread, so a page drops only when its record
+ * really went away (closed, or its thread left the resident window).
+ */
+export type ThreadPanelsMode = 'follow' | 'keep'
+
+/** The native projection each mode asks of sidebar-right. */
+export const projectionFor = (mode: ThreadPanelsMode): 'on-screen' | 'all' => (mode === 'keep' ? 'all' : 'on-screen')
+
+/**
+ * The tab title of a projected native panel. Under `keep` two threads can show the same page (two "Changes" tabs), so
+ * the title names its thread whenever the thread's title is known.
+ */
+export const threadPanelTitle = (mode: ThreadPanelsMode, title: string, threadTitle: string | undefined): string =>
+  mode === 'keep' && threadTitle !== undefined && threadTitle !== '' ? `${title} · ${threadTitle}` : title
+
 /** Where one kept page stands. */
 type PageState =
   /** Kept in place while another thread is on screen; its own thread's page is not asked for. */
@@ -8,6 +26,8 @@ type PageState =
 
 /** What a kept page needs from the Workbench and the native owner. */
 export interface FacetFollowPorts {
+  /** The current `threadPanels` choice, read at each reconcile so a settings change applies live. */
+  readonly mode: () => ThreadPanelsMode
   /** The thread the Workbench shows, absent while no thread is on screen. */
   readonly onScreen: () => string | undefined
   /** The native thread of a page, read while its registration stands. */
@@ -45,9 +65,12 @@ export class FacetFollowing {
     this.#ports = ports
   }
 
-  /** Reconcile one page the native owner no longer lists: keep it while its thread is off screen, else give it up. */
+  /**
+   * Reconcile one page the native owner no longer lists: keep it while its thread is off screen, else give it up. Under
+   * `keep` an unlisted page always goes: its thread still projects, so its record is really gone.
+   */
   drop(id: string): void {
-    if (this.#ports.follows(id) && this.#ports.onScreen() !== this.#ports.threadOf(id) && this.#ports.placed(id)) {
+    if (this.#ports.mode() === 'follow' && this.#ports.follows(id) && this.#ports.onScreen() !== this.#ports.threadOf(id) && this.#ports.placed(id)) {
       this.#keep(id)
       return
     }
@@ -87,6 +110,11 @@ export class FacetFollowing {
 
   #rebind(): void {
     this.#rebindQueued = false
+    // Switched to `keep` before the queued rebind ran: no page is asked for; the settle gives the kept ones up.
+    if (this.#ports.mode() !== 'follow') {
+      this.#armSettle()
+      return
+    }
     const onScreen = this.#ports.onScreen()
     // No thread on screen (a new-thread draft, a destination page): the facet keeps its place and its last thread's
     // body until a thread comes on screen, which runs `sync` again.

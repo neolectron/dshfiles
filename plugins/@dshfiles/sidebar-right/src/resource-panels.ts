@@ -16,6 +16,32 @@ export interface SidebarResourceTarget {
   readonly visible: boolean
 }
 
+/**
+ * Which Sessions the native owner projects. `on-screen`: only the Session on screen, so a placed page follows the
+ * thread on screen. `all`: every loaded Session keeps projecting the records it showed while it was on screen, so a
+ * placed page stays on its own thread. The Workbench's `threadPanels` setting chooses; the default is `on-screen`.
+ */
+export type SidebarResourceProjection = 'on-screen' | 'all'
+
+/** What one Session projects, and the rows it remembers as shown for the next reconcile. */
+export interface SidebarProjectedRows<Row> {
+  readonly rows: readonly Row[]
+  readonly shown: ReadonlySet<string>
+}
+
+/** The current projection choice; the token tells a stale disposer from the newest one. */
+interface ProjectionChoiceState {
+  readonly value: SidebarResourceProjection
+  readonly token: symbol
+}
+
+export interface SidebarResourceProjectionChoice {
+  readonly getSnapshot: () => SidebarResourceProjection
+  readonly subscribe: (listener: () => void) => () => void
+  /** The presenting owner's choice; the disposer restores `on-screen` unless a newer choice replaced this one. */
+  readonly set: (projection: SidebarResourceProjection) => () => void
+}
+
 export interface SidebarResourcePanels {
   readonly list: () => readonly SidebarResourcePanel[]
   readonly subscribe: (listener: () => void) => () => void
@@ -33,6 +59,8 @@ export interface SidebarResourcePanels {
     readonly getSnapshot: () => readonly SidebarResourceTarget[]
     readonly subscribe: (listener: () => void) => () => void
   }
+  /** Which Sessions project; absent on an older already-loaded bridge, which reads as `on-screen`. */
+  readonly projection?: SidebarResourceProjectionChoice
   /** Owner-only projection of committed records; the disposer cannot remove a newer session projection. */
   readonly publish: (sessionId: string, panels: readonly SidebarResourcePanel[], close: (tabId: string) => void) => () => void
 }
@@ -63,6 +91,47 @@ export class SidebarResourcePanelModel {
    */
   static isPage(panel: Pick<SidebarResourcePanel, 'kind' | 'address'>): boolean {
     return panel.address === `sidebar://${panel.kind}`
+  }
+
+  /**
+   * The rows one Session projects. On screen it projects every row and remembers them as shown. Off screen it projects
+   * nothing under `on-screen` (and forgets what it showed, so a later switch to `all` brings back no replaced page),
+   * and under `all` only the rows it showed while on screen, so a row opened in the background never pops up.
+   */
+  static projectedRows<Row extends { readonly id: string }>(
+    rows: readonly Row[],
+    input: { readonly onScreen: boolean; readonly projection: SidebarResourceProjection; readonly shown: ReadonlySet<string> },
+  ): SidebarProjectedRows<Row> {
+    if (input.onScreen) return { rows, shown: new Set(rows.map(row => row.id)) }
+    if (input.projection !== 'all') return { rows: [], shown: new Set() }
+    const kept = rows.filter(row => input.shown.has(row.id))
+    return { rows: kept, shown: new Set(kept.map(row => row.id)) }
+  }
+
+  static createProjection(): SidebarResourceProjectionChoice {
+    const listeners = new Set<() => void>()
+    let current: ProjectionChoiceState = { value: 'on-screen', token: Symbol('default') }
+    const change = (next: ProjectionChoiceState): void => {
+      const changed = next.value !== current.value
+      current = next
+      if (changed) for (const listener of listeners) listener()
+    }
+    return {
+      getSnapshot: () => current.value,
+      subscribe: listener => {
+        listeners.add(listener)
+        return () => {
+          listeners.delete(listener)
+        }
+      },
+      set: value => {
+        const token = Symbol(value)
+        change({ value, token })
+        return () => {
+          if (current.token === token) change({ value: 'on-screen', token: Symbol('default') })
+        }
+      },
+    }
   }
 
   static create(): SidebarResourcePanels {
@@ -109,6 +178,7 @@ export class SidebarResourcePanelModel {
         const panel = panels.find(panel => panel.id === id)
         if (panel !== undefined) sessions.get(panel.sessionId)?.close(panel.tabId)
       },
+      projection: SidebarResourcePanelModel.createProjection(),
       openPage: (kind, beforePublish) => pageOpener?.(kind, beforePublish) ?? false,
       registerPageOpener: open => {
         pageOpener = open
@@ -144,4 +214,9 @@ declare global {
 }
 
 /** Inlined dshx modules share this one versioned registry across browser bundles. */
-export const sidebarResourcePanels = (): SidebarResourcePanels => (globalThis.dshfilesSidebarResourcePanelsV1 ??= SidebarResourcePanelModel.create())
+export const sidebarResourcePanels = (): SidebarResourcePanels => {
+  const bridge = (globalThis.dshfilesSidebarResourcePanelsV1 ??= SidebarResourcePanelModel.create())
+  // A bridge an older bundle created before a hot reload has no projection choice yet: add the one both halves share.
+  if (bridge.projection === undefined) Object.assign(bridge, { projection: SidebarResourcePanelModel.createProjection() })
+  return bridge
+}

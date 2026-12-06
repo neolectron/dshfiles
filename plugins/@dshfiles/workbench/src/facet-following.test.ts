@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { FacetFollowing } from './facet-following.js'
+import { FacetFollowing, projectionFor, threadPanelTitle, type ThreadPanelsMode } from './facet-following.js'
 
-const createHarness = () => {
+const createHarness = (initialMode: ThreadPanelsMode = 'follow') => {
+  let mode = initialMode
   const calls: string[] = []
   const pages = new Map<string, { readonly thread: string; readonly kind: string; readonly follows: boolean }>()
   const placed = new Set<string>()
@@ -9,6 +10,7 @@ const createHarness = () => {
   const refused = new Set<string>()
   let onScreen: string | undefined
   const following = new FacetFollowing({
+    mode: () => mode,
     onScreen: () => onScreen,
     threadOf: id => pages.get(id)?.thread,
     kindOf: id => pages.get(id)?.kind,
@@ -42,6 +44,9 @@ const createHarness = () => {
     },
     show: (thread: string | undefined) => {
       onScreen = thread
+    },
+    setMode: (next: ThreadPanelsMode) => {
+      mode = next
     },
     /** The microtask a scheduleRebind queues. */
     settleQueue: () => Promise.resolve(),
@@ -193,6 +198,60 @@ describe('facet following', () => {
 
     harness.following.dispose()
     vi.advanceTimersByTime(2_000)
+    expect(harness.calls).toEqual(['open:cost'])
+  })
+})
+
+describe('thread panels stay on their own thread (keep)', () => {
+  it('asks the native owner to project every loaded thread only under keep', () => {
+    expect(projectionFor('follow')).toBe('on-screen')
+    expect(projectionFor('keep')).toBe('all')
+  })
+
+  it('names the thread in a kept panel title only under keep and only when its title is known', () => {
+    expect(threadPanelTitle('keep', 'Changes', 'Fix login')).toBe('Changes · Fix login')
+    expect(threadPanelTitle('keep', 'Changes', undefined)).toBe('Changes')
+    expect(threadPanelTitle('follow', 'Changes', 'Fix login')).toBe('Changes')
+  })
+
+  it('never keeps an unlisted page for another thread: its record is really gone', async () => {
+    const harness = createHarness('keep')
+    harness.page('cost', { thread: 'a', kind: 'cost' })
+    harness.show('b')
+
+    harness.following.drop('cost')
+    harness.following.scheduleRebind()
+    await harness.settleQueue()
+    vi.advanceTimersByTime(2_000)
+
+    expect(harness.calls).toEqual(['release:cost'])
+  })
+
+  it('asks for no replacement when keep is chosen before a queued rebind runs, and settles the kept page', async () => {
+    const harness = createHarness('follow')
+    harness.page('cost', { thread: 'a', kind: 'cost' })
+    harness.show('b')
+    harness.following.drop('cost')
+    harness.following.scheduleRebind()
+
+    harness.setMode('keep')
+    await harness.settleQueue()
+    expect(harness.calls).toEqual([])
+
+    vi.advanceTimersByTime(2_000)
+    expect(harness.calls).toEqual(['release:cost'])
+  })
+
+  it('follows again once the setting returns to follow', async () => {
+    const harness = createHarness('keep')
+    harness.page('cost', { thread: 'a', kind: 'cost' })
+    harness.show('b')
+    harness.setMode('follow')
+
+    harness.following.drop('cost')
+    harness.following.scheduleRebind()
+    await harness.settleQueue()
+
     expect(harness.calls).toEqual(['open:cost'])
   })
 })

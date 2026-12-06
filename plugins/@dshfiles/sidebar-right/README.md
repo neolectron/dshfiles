@@ -47,6 +47,17 @@ The setting applies live, with no restart. A thread that leaves the window relea
 
 A remounted editor body restores its file content and its own drafts: those live in the editor's per-session store, not in the view. Its text-editor view state does not survive: the cursor, selection and scroll of a pruned Monaco body are lost, because the native editor tab body publishes no view state for this fork to save and restore. Losing them costs a scroll after a thread returns; keeping them would need a native provider API this fork cannot add.
 
+## Which threads project
+
+Every loaded Session keeps its own native store, but by default only the on-screen Session publishes its records to the resource bridge: projecting every loaded Session opened one Workbench panel per Session for the same tab kind. The Workbench's `threadPanels` setting chooses the bridge's `projection` (`SidebarResourcePanels.projection`, absent on an older bridge and read as `on-screen`):
+
+| Workbench `threadPanels` | Bridge `projection` | An off-screen Session projects                                                                                      |
+| ------------------------ | ------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `follow` (default)       | `on-screen`         | nothing; the Workbench follows the thread on screen                                                                 |
+| `keep`                   | `all`               | the records it showed while it was on screen, so their panels stay; a record opened in the background never pops up |
+
+`all` adds no Session reference: a Session projects only while its view (and so its store binding) is in the resident window above, which already holds it. What it adds is the mounted bodies of the kept panels, that is the panels the user chose to keep. A thread pushed out of the window releases its projection and the Workbench closes its panels; that is why `all` stays behind the setting instead of always on. The choice applies live; `SidebarResourcePanelModel.projectedRows` is the rule, tested in `resource-panels.test.ts`.
+
 ## Integration requirements
 
 The frame retains a hidden native `rightbar` carrier while Workbench owns the right column. This mints the genuine framework session store and supplies `SessionProvider` even though the slot body portals elsewhere. The owned frame's optional `ctx.mainSurface` identifies Workbench ownership; installs without that service retain the native presentation. Workbench mode suppresses all native chrome, including floating panes and geometry reports from a retiring native seat, and the selected real Session remains the public resource-navigation target even while a global panel is active.

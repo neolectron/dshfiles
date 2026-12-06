@@ -6,7 +6,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import type {} from '@deepseek-ai/dsh-client-ui-slots'
 import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
-import { defineClient, Command, useRegistry, useSettings } from '@dshfiles/dshx/client'
+import { defineClient, Command, observeSettings, useRegistry, useSettings } from '@dshfiles/dshx/client'
 import type { RightPanelMode } from '@dshfiles/frame-layout/regions'
 // Type-only: the frame's right-column seat and the `shell.dock` slot it declares.
 import type {} from '@dshfiles/frame-layout/regions'
@@ -55,7 +55,7 @@ import { createResourcePanelHost } from './resource-panel-host.js'
 import { createWorkbenchTerminalSource } from './terminal-source.js'
 import { createNativePageAdmission } from './native-page-admission.js'
 import { ThreadFacets } from './thread-facets.js'
-import { FacetFollowing } from './facet-following.js'
+import { FacetFollowing, projectionFor, threadPanelTitle, type ThreadPanelsMode } from './facet-following.js'
 import { threadOnScreen } from './thread-on-screen.js'
 import { captureLayoutArrangement, restoreLayoutArrangement } from './layout-arrangements.js'
 import { SavedLayouts, savedLayouts, type SavedLayout } from './saved-layouts.js'
@@ -145,6 +145,31 @@ export default defineClient({
         stop()
       }
     }, 'workbench: thread facet launchers')
+    const settingsValue = observeSettings(ctx, workbenchSettings)
+    /** Thread panels: follow the thread on screen (default) or stay on their own thread; read live. */
+    const threadPanelsMode = (): ThreadPanelsMode => settingsValue.getSnapshot()?.threadPanels ?? 'follow'
+    /** A facet page that takes the on-screen thread's page in its place: only while thread panels follow. */
+    const followsScreen = (record: Pick<SidebarResourcePanel, 'kind' | 'address'>): boolean => threadPanelsMode() === 'follow' && threadFacets.follows(record)
+    /** The title of the thread a projected panel belongs to, from its open thread tab. */
+    const threadTitleOf = (sessionId: string): string | undefined =>
+      workbenchTabs()
+        .getSnapshot()
+        .tabs.find(tab => tab.target.kind === 'thread' && tab.target.sessionId === sessionId)?.title
+    ctx.effect(() => {
+      // sidebar-right reads this choice from the shared bridge: `keep` projects every loaded thread's shown panels.
+      const resources = sidebarResourcePanels()
+      let release = resources.projection?.set(projectionFor(threadPanelsMode()))
+      const off = settingsValue.subscribe(() => {
+        // oxlint-disable-next-line antislop/no-passthrough-variable -- snapshot: `release` is reassigned before the old choice is released.
+        const previous = release
+        release = resources.projection?.set(projectionFor(threadPanelsMode()))
+        previous?.()
+      })
+      return () => {
+        off()
+        release?.()
+      }
+    }, 'workbench: thread panel projection')
     const nativeAside = createResettableAsidePlacement<DockviewApi>((api, panelId) => {
       const definition = registry.get(panelId)
       if (definition !== undefined) WorkbenchLayout.openPanel(api, definition)
@@ -712,13 +737,21 @@ export default defineClient({
     }
 
     /** Native resource records the Workbench presents, by panel id; the resource effect below owns their lifetime. */
-    const resourceRegistrations = new Map<string, { dispose: () => void; revision: number; record: SidebarResourcePanel }>()
+    const resourceRegistrations = new Map<string, { dispose: () => void; revision: number; title: string; record: SidebarResourcePanel }>()
     /** An open facet page whose thread tab closed reads as no thread, by the same rule as Choose a view. */
     const FacetAwareResourcePanel = createResourcePanelHost({
-      subscribe: openThreadTabs.subscribe,
+      subscribe: listener => {
+        const offTabs = openThreadTabs.subscribe(listener)
+        const offSettings = settingsValue.subscribe(listener)
+        return () => {
+          offTabs()
+          offSettings()
+        }
+      },
       shows: panelId => {
         const record = resourceRegistrations.get(panelId)?.record
-        if (record === undefined || !threadFacets.follows(record)) return true
+        // A page that stays on its own thread keeps showing it.
+        if (record === undefined || !followsScreen(record)) return true
         return ThreadFacets.hasOpenTab(record.sessionId, openThreadTabs.getSnapshot())
       },
     })
@@ -837,7 +870,7 @@ export default defineClient({
        * Changes facet instead of closing it (and the right pane with it). The previous thread keeps its native record.
        */
       const takeFacetPlace = (resource: SidebarResourcePanel): boolean => {
-        if (!threadFacets.follows(resource) || resource.sessionId !== facetThread.getSnapshot()) return false
+        if (!followsScreen(resource) || resource.sessionId !== facetThread.getSnapshot()) return false
         for (const [id, registration] of resourceRegistrations) {
           if (id === resource.id || registration.record.kind !== resource.kind || registration.record.sessionId === resource.sessionId) continue
           const placed = placedIn(id)
@@ -871,7 +904,7 @@ export default defineClient({
        * page the layout already placed just loses the unavailable twin.
        */
       const takeOrphanPlace = (resource: SidebarResourcePanel): boolean => {
-        if (!threadFacets.follows(resource) || resource.sessionId !== facetThread.getSnapshot()) return false
+        if (!followsScreen(resource) || resource.sessionId !== facetThread.getSnapshot()) return false
         const listed = resources.list()
         for (const [region, api] of regions.entries()) {
           const orphanId = OrphanedResourcePanels.replacedBy(
@@ -901,6 +934,7 @@ export default defineClient({
        * replaces them; one page state per id, asked once per thread.
        */
       const following = new FacetFollowing({
+        mode: threadPanelsMode,
         onScreen: () => facetThread.getSnapshot(),
         threadOf: id => resourceRegistrations.get(id)?.record.sessionId,
         kindOf: id => resourceRegistrations.get(id)?.record.kind,
@@ -920,18 +954,20 @@ export default defineClient({
           if (!workbench || entries.some(entry => entry.id === id)) continue
           following.drop(id)
         }
+        const mode = threadPanelsMode()
         for (const resource of entries) {
           const previous = resourceRegistrations.get(resource.id)
-          if (previous?.revision === resource.navigationRevision) continue
+          const title = threadPanelTitle(mode, resource.title, threadTitleOf(resource.sessionId))
+          if (previous?.revision === resource.navigationRevision && previous.title === title) continue
           const dispose = registry.register({
             id: resource.id,
-            title: resource.title,
+            title,
             component: FacetAwareResourcePanel,
             hiddenFromAdd: true,
             beforeClose: () => resources.close(resource.id),
           })
           previous?.dispose()
-          resourceRegistrations.set(resource.id, { dispose, revision: resource.navigationRevision, record: resource })
+          resourceRegistrations.set(resource.id, { dispose, revision: resource.navigationRevision, title, record: resource })
           if (terminalSource.admit(resource.id)) continue
           if (facetAdmission.admit(resource.id)) continue
           if (workbench) {
@@ -949,11 +985,19 @@ export default defineClient({
       const off = resources.subscribe(sync)
       const offMode = ctx.get('mainSurface')?.subscribe(sync)
       const offScreen = facetThread.subscribe(sync)
+      // Titles name their thread under `keep`: a renamed thread or a changed choice re-titles the panels. Under `follow`
+      // titles never read the tabs, so tab changes (status, order) do not reconcile.
+      const offTabs = workbenchTabs().subscribe(() => {
+        if (threadPanelsMode() === 'keep') sync()
+      })
+      const offSettings = settingsValue.subscribe(sync)
       sync()
       return () => {
         off()
         offMode?.()
         offScreen()
+        offTabs()
+        offSettings()
         following.dispose()
         for (const entry of resourceRegistrations.values()) entry.dispose()
         resourceRegistrations.clear()

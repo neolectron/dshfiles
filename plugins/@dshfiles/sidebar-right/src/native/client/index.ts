@@ -277,15 +277,20 @@ export function apply(ctx: ClientContext): void {
       bound.set(sessionId, instance)
       let releaseProjection: (() => void) | undefined
       const navigationSubscriptions = new Map<TabId, () => void>()
+      let shown: ReadonlySet<string> = new Set()
       const sync = (): void => {
-        // Only the on-screen Session projects into the Workbench: every loaded Session keeps its own store, and
-        // projecting them all opened one dock panel per Session for the same tab kind.
-        const rows =
-          controller.mounted.getSnapshot() !== sessionId
-            ? []
-            : Object.values(instance.getSnapshot().bySession[sessionId]?.layout.tabs ?? {}).filter(
-                tab => tab.kind !== 'guide' && tab.kind !== 'dshfiles-workbench-side-panel',
-              )
+        // The on-screen Session projects every record. Projecting every loaded Session's records opened one dock panel
+        // per Session for the same tab kind, so an off-screen Session projects only under the Workbench's "stay on
+        // their own thread" choice (`all`), and then only the records it showed while it was on screen. Its view (and
+        // so this binding) lives only within the resident window, which bounds what stays projected.
+        const projected = SidebarResourcePanelModel.projectedRows(
+          Object.values(instance.getSnapshot().bySession[sessionId]?.layout.tabs ?? {}).filter(
+            tab => tab.kind !== 'guide' && tab.kind !== 'dshfiles-workbench-side-panel',
+          ),
+          { onScreen: controller.mounted.getSnapshot() === sessionId, projection: resourcePanels.projection?.getSnapshot() ?? 'on-screen', shown },
+        )
+        shown = projected.shown
+        const rows = projected.rows
         for (const [tabId, unsubscribe] of navigationSubscriptions) {
           if (!rows.some(tab => tab.id === tabId)) {
             unsubscribe()
@@ -317,11 +322,13 @@ export function apply(ctx: ClientContext): void {
       const unsubscribe = instance.subscribe(sync)
       const unsubscribeMode = workbenchMode.subscribe(sync)
       const unsubscribeMounted = controller.mounted.subscribe(sync)
+      const unsubscribeProjection = resourcePanels.projection?.subscribe(sync)
       sync()
       sessionReleases.set(sessionId, () => {
         unsubscribe()
         unsubscribeMode()
         unsubscribeMounted()
+        unsubscribeProjection?.()
         releaseProjection?.()
         for (const unsubscribe of navigationSubscriptions.values()) unsubscribe()
         navigationSubscriptions.clear()

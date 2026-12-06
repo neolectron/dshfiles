@@ -6,7 +6,7 @@
       "id": "addressable-resources",
       "title": "Dock files, diffs and terminals as panels",
       "summary": "Files, diffs, terminals and other pages open as panels in the Workbench, tied to their thread.",
-      "details": "In the owned stack Workbench tabs own all pane chrome with no native opt-out. The original sidebar declaring entry renders committed file, diff, terminal or contributed pages into addressable targets, preserving genuine Session bindings, title/menu slots, navigation and cleanup. Resources default to the fullheight right pane, while saved moves to other regions survive. Explicit Workbench picker page intents receive the genuine resource ID before publication and target any pane without revealing the right pane; the selected adopted Session is captured at the click. Closing the pane hides mounted tabs and its native resource carrier, never restores native chrome; explicit opens and the original sidebar toggle drive registered global dock actions. The conversation header's original rightmost Open thread panel icon and Main Pane options offer opening while closed. While Workbench owns the pane, sidebar-right registers no toggle command of its own: Workbench's Toggle thread panel is the one palette row and carries the original chord. The header icon observes only the registered global dock, opens idempotently and disappears while open; retained native carrier expansion cannot change Workbench visibility. The pane's own far-right Close pane icon hides it, never a centre Close right pane control. Empty panes start with the same New tab chooser. Deployments without Workbench retain the original sidebar fallback.",
+      "details": "In the owned stack Workbench tabs own all pane chrome with no native opt-out. The original sidebar declaring entry renders committed file, diff, terminal or contributed pages into addressable targets, preserving genuine Session bindings, title/menu slots, navigation and cleanup. Resources default to the fullheight right pane, while saved moves to other regions survive. Explicit Workbench picker page intents receive the genuine resource ID before publication and target any pane without revealing the right pane; the selected adopted Session is captured at the click. Closing the pane hides mounted tabs and its native resource carrier, never restores native chrome; explicit opens and the original sidebar toggle drive registered global dock actions. The conversation header's original rightmost Open thread panel icon and Main Pane options offer opening while closed. While Workbench owns the pane, sidebar-right registers no toggle command of its own: Workbench's Toggle thread panel is the one palette row and carries the original chord. The header icon observes only the registered global dock, opens idempotently and disappears while open; retained native carrier expansion cannot change Workbench visibility. The pane's own far-right Close pane icon hides it, never a centre Close right pane control. Empty panes start with the same New tab chooser. Deployments without Workbench retain the original sidebar fallback. Only the on-screen Session projects its records by default; when the Workbench threadPanels setting is keep, the bridge's projection is all and every loaded Session keeps projecting the records it showed while on screen (never a record opened in the background), within the resident window.",
       "reach": [
         "seed tool-call-thread",
         "click button \"Search threads\"",
@@ -52,8 +52,16 @@
         }
       ],
       "verification": [
-        { "kind": "gherkin", "id": "sidebar-right.workbench-header-opener", "featureFile": "tooling/dshx/e2e/features/workbench-chat-header.feature" },
-        { "kind": "gherkin", "id": "sidebar-right.workbench-resources", "featureFile": "tooling/dshx/e2e/features/workbench.feature" },
+        {
+          "kind": "gherkin",
+          "id": "sidebar-right.workbench-header-opener",
+          "featureFile": "tooling/dshx/e2e/features/workbench-chat-header.feature"
+        },
+        {
+          "kind": "gherkin",
+          "id": "sidebar-right.workbench-resources",
+          "featureFile": "tooling/dshx/e2e/features/workbench.feature"
+        },
         {
           "kind": "unit-test",
           "id": "sidebar-right.header-dock-opener",
@@ -113,6 +121,18 @@
           "id": "sidebar-right.resident-window-views",
           "file": "plugins/@dshfiles/sidebar-right/src/resident-window.test.ts",
           "testName": "keeps kept-mounted views only for the resident window, and every one at 0"
+        },
+        {
+          "kind": "unit-test",
+          "id": "sidebar-right.projection-on-screen",
+          "file": "plugins/@dshfiles/sidebar-right/src/resource-panels.test.ts",
+          "testName": "projects only the on-screen Session by default (follow the thread on screen)"
+        },
+        {
+          "kind": "unit-test",
+          "id": "sidebar-right.projection-all",
+          "file": "plugins/@dshfiles/sidebar-right/src/resource-panels.test.ts",
+          "testName": "keeps projecting what an off-screen Session showed under all (stay on their own thread), never a background row"
         }
       ],
       "telemetry": [

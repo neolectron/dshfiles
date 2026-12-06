@@ -87,3 +87,55 @@ describe('resource panel ids', () => {
     expect(SidebarResourcePanelModel.sessionIdOf('dshfiles-resource/only-one-part')).toBeUndefined()
   })
 })
+
+describe('which Sessions project (Workbench thread panels setting)', () => {
+  const rows = [{ id: 'changes' }, { id: 'file' }]
+
+  it('projects only the on-screen Session by default (follow the thread on screen)', () => {
+    const registry = SidebarResourcePanelModel.create()
+    expect(registry.projection?.getSnapshot()).toBe('on-screen')
+    const onScreen = SidebarResourcePanelModel.projectedRows(rows, { onScreen: true, projection: 'on-screen', shown: new Set() })
+    expect(onScreen.rows).toEqual(rows)
+    const left = SidebarResourcePanelModel.projectedRows(rows, { onScreen: false, projection: 'on-screen', shown: onScreen.shown })
+    expect(left.rows).toEqual([])
+    // Forgotten: choosing `all` later brings back no page the on-screen thread already replaced.
+    expect(SidebarResourcePanelModel.projectedRows(rows, { onScreen: false, projection: 'all', shown: left.shown }).rows).toEqual([])
+  })
+
+  it('keeps projecting what an off-screen Session showed under all (stay on their own thread), never a background row', () => {
+    const shown = SidebarResourcePanelModel.projectedRows([{ id: 'changes' }], { onScreen: true, projection: 'all', shown: new Set() }).shown
+    const left = SidebarResourcePanelModel.projectedRows([...rows, { id: 'opened-in-background' }], { onScreen: false, projection: 'all', shown })
+    expect(left.rows).toEqual([{ id: 'changes' }])
+    // A closed row leaves the kept set for good.
+    const closed = SidebarResourcePanelModel.projectedRows([], { onScreen: false, projection: 'all', shown: left.shown })
+    expect(closed.shown.size).toBe(0)
+    expect(SidebarResourcePanelModel.projectedRows(rows, { onScreen: false, projection: 'all', shown: closed.shown }).rows).toEqual([])
+  })
+
+  it('notifies a projection change once and lets only the newest choice restore the default', () => {
+    const projection = SidebarResourcePanelModel.createProjection()
+    const changed = vi.fn()
+    projection.subscribe(changed)
+    const stale = projection.set('all')
+    const current = projection.set('all')
+    expect(changed).toHaveBeenCalledTimes(1)
+    stale()
+    expect(projection.getSnapshot()).toBe('all')
+    current()
+    expect(projection.getSnapshot()).toBe('on-screen')
+    expect(changed).toHaveBeenCalledTimes(2)
+  })
+
+  it('adds the projection choice to a bridge an older bundle created', async () => {
+    const { sidebarResourcePanels } = await import('./resource-panels.js')
+    const previous = globalThis.dshfilesSidebarResourcePanelsV1
+    const { projection: _dropped, ...older } = SidebarResourcePanelModel.create()
+    globalThis.dshfilesSidebarResourcePanelsV1 = older
+    try {
+      expect(sidebarResourcePanels().projection?.getSnapshot()).toBe('on-screen')
+      expect(sidebarResourcePanels()).toBe(older)
+    } finally {
+      globalThis.dshfilesSidebarResourcePanelsV1 = previous
+    }
+  })
+})

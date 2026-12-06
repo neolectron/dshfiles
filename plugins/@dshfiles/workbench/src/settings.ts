@@ -15,6 +15,14 @@ export const workbenchSettings = defineSettings({
     showMainTabs: Schema.boolean()
       .default(true)
       .description('Show the tabs above the thread (b:4v6p). Off: the thread header takes that row and threads switch from the list, ⌘K and the keys.'),
+    threadPanels: Schema.union([
+      Schema.const('follow').description('Thread panels: Follow the thread on screen'),
+      Schema.const('keep').description('Thread panels: Stay on their own thread'),
+    ])
+      .default('follow')
+      .description(
+        "What a placed thread panel (Changes, Cost, Jobs, a file preview, a diff…) does when you switch threads. Follow: the new thread's page takes its place and other threads' panels close. Stay: each panel keeps showing the thread it was opened for, named in its tab, while that thread stays loaded (Sidebar right: resident threads).",
+      ),
     demoPanels: Schema.boolean()
       .default(false)
       .description('Developer fixtures: offer the Scratchpad and Ticker panels, which count mounts and renders to prove docking never remounts a panel.'),
