@@ -1,5 +1,5 @@
 import type { Context } from '@deepseek-ai/cordis'
-import type { ToolRuntime } from '@deepseek-ai/dsh-tools'
+import type { ToolDefinition, ToolRuntime } from '@deepseek-ai/dsh-tools'
 import { apiRegistry, type ApiRegistry } from './registry.js'
 import type { RegistryToolSource } from './types.js'
 
@@ -39,9 +39,13 @@ const toolSources = (ctx: Context): ((name: string) => ToolSourceView) => {
   } catch {
     tools = undefined
   }
+  // `ToolRuntime.get(name)` derives the whole registry view on every call, so classifying each tool through it is
+  // quadratic: with ~300 tools and a dozen live agents, one MCP reconnect blocked the Host for 40 s. Derive it once.
+  let definitions: ReadonlyMap<string, ToolDefinition> | undefined
   return name => {
     const apiOwner = apiOwners.get(name)
-    const definition = tools?.get(name)
+    definitions ??= new Map((tools?.definitions() ?? []).map(definition => [definition.name, definition]))
+    const definition = definitions.get(name)
     const pluginOwner = definition === undefined ? undefined : registry.toolOwners?.get(definition)
     const owner = apiOwner ?? pluginOwner
     const source = classify(name, apiOwner, pluginOwner)

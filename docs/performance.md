@@ -2753,3 +2753,31 @@ pnpm exec turbo run build --filter=@dshfiles/dshx
 node --experimental-transform-types docs/ade-performance/bench-zod-attention.mjs --check
 node --experimental-transform-types docs/ade-performance/bench-zod-attention.mjs
 ```
+
+## Host freezes on MCP OAuth token rotation (2026-12-22)
+
+Symptom: every few minutes one core sat at 100 % for 20–40 s and browser clients disconnected. Live Host on
+`manuel` (1.3–1.5 GB RSS, 18 MCP servers, a dozen live agents), measured read-only: per-second `/proc` CPU, `host-lag`
+and a 15-minute `host-cpu-profile.mjs` run.
+
+| Signal                                    | Measured                                                                     |
+| ----------------------------------------- | ---------------------------------------------------------------------------- |
+| `host event-loop stall` spans             | 19 s + 19 s (02:32, 02:43), 40 s + 30 s (02:54), each right after a reconnect |
+| Trigger                                   | `mcp servers reconcile request`: the 5-min OAuth refresh rotates the Discord bridge and Executor tokens, so their clients detach and reattach |
+| Host CPU during a freeze                  | 102–107 % for 42 s straight (`/proc/<pid>/stat`)                              |
+| Profile, busy 251 s of 900 s              | 75 s `@dshfiles/tool-search refreshCatalog → isDisabled → dsh-tools view` (70 s self in `view`); 125 s native `spawn` |
+
+**Tool registry view (fixed, `jj:lkylvzrw`).** Each tool an MCP client registers or unregisters emits `tools/change`.
+Tool Search then reclassifies every global tool for every live agent through dshx `toolSources`, which looked each
+name up with `ToolRuntime.get(name)`, and core derives the whole registry view on every `get`. That makes the pass
+quadratic per event, and an event fires per tool. `toolSources` now reads `ToolRuntime.definitions()` once per
+classifier (Tool Search already builds a new classifier after each `tools/change`); regression test in
+`tooling/dshx/packages/dshx/tests/api-registry.spec.ts`. After-numbers: pending a restart onto the rebuilt dshx and
+the next token rotation.
+
+**Spawn cost (open).** On Linux every child process forks the Host; with 44 MB of page tables (3,722 mappings) one
+`spawn` blocks the event loop about 140 ms (p50 of 941 spawns in 15 min, p90 149 ms, max 327 ms): about 14 % of a
+core. Most come from polls: `git rev-parse` (345 per 30 min, `repository views scan` runs `jj root` + `git rev-parse`
+per project), `git status` (184), `git check-ref-format` (132), `jj log` (106), `git for-each-ref` (84), preview port
+probes (19 s of spawn time in 15 min). Remedies: fewer spawns (cache on repository mtimes as `op_heads` already does
+for jj) or launching children from a small helper process, as `subprocess-local` already does for `systemctl`.

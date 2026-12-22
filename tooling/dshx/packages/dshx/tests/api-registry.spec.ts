@@ -257,6 +257,15 @@ describe('API registry', () => {
     expect(sourceOf('test_read')).toEqual({ source: 'plugin', owner: '@test/tools' })
     expect(sourceOf('dshx_capabilities')).toEqual({ source: 'tool' })
     expect(sourceOf('mcp__github__list_issues')).toEqual({ source: 'mcp' })
+    // Each `ToolRuntime.get` derives the whole registry view: one classifier derives it once, however many names it
+    // classifies, or Tool Search's per-name pass on every `tools/change` turns quadratic (40 s Host stalls live).
+    const get = vi.spyOn(host.tools, 'get')
+    const definitions = vi.spyOn(host.tools, 'definitions')
+    const counted = toolSources(host.ctx)
+    for (const name of ['test_read', 'test_write', 'dshx_capabilities', 'missing']) counted(name)
+    expect(counted('test_write')).toEqual({ source: 'plugin', owner: '@test/tools' })
+    expect(get).not.toHaveBeenCalled()
+    expect(definitions).toHaveBeenCalledTimes(1)
     expect(listing.skills).toEqual([
       {
         name: 'verify',
