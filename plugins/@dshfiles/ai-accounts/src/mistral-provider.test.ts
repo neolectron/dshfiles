@@ -38,9 +38,9 @@ describe('Mistral image input', () => {
 })
 
 describe('Mistral template choice', () => {
+  // pi-ai 1.11 no longer catalogs Devstral, so the family rule is checked against a fixed list.
   it('gives a discovered Devstral Small the Devstral template, not Medium', () => {
-    const ids = provider.getModels().map(model => model.id)
-    expect(mistralTemplateId('devstral-small-2605', ids)).toBe('devstral-latest')
+    expect(mistralTemplateId('devstral-small-2605', ['mistral-medium-latest', 'devstral-latest'])).toBe('devstral-latest')
   })
 })
 

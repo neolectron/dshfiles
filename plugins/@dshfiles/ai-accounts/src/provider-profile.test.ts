@@ -224,17 +224,17 @@ describe('account provider profiles', () => {
       upstream: opencodeGoProvider(),
       provider: 'opencode-go-alex',
       displayName: 'OpenCode Go Alex',
-      additionalModelIds: ['step-5-preview'],
+      additionalModelIds: ['step-5'],
       favoriteModelIds: ['minimax-m3'],
     })
     const models = modelsFor(profile)
 
     expect(models.map(model => model.id)).toContain('minimax-m3')
     expect(models.map(model => model.id)).toContain('deepseek-v4.1-flash')
-    expect(models.find(model => model.id === 'step-5-preview')).toMatchObject({
+    expect(models.find(model => model.id === 'step-5')).toMatchObject({
       api: 'openai-completions',
-      id: 'step-5-preview',
-      name: 'opencode-go-alex/Step 5 Preview',
+      id: 'step-5',
+      name: 'opencode-go-alex/Step 5',
       provider: 'opencode-go-alex',
     })
   })
